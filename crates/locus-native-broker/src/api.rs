@@ -1,10 +1,10 @@
 //! Process-global broker and the operations behind the C ABI. The host DLL
 //! crates reach these through `export_common_ffi!` / `export_host_ffi!`;
-//! non-Windows builds get inert stubs so the DLL crates still compile.
+//! other unsupported platforms get inert stubs so the DLL crates still compile.
 
 use crate::host::HostConfig;
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 mod imp {
     use std::sync::atomic::{AtomicPtr, Ordering};
     use std::sync::Arc;
@@ -38,6 +38,7 @@ mod imp {
         }
         // Resolve managed-runtime exports now, on the host thread, instead
         // of during a hang when the loader lock may be owned by it.
+        #[cfg(windows)]
         crate::hang_stack::prepare(config.managed_namer);
 
         let broker = Arc::new(Broker::new(config));
@@ -214,7 +215,7 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 mod imp {
     use crate::host::HostConfig;
 

@@ -36,7 +36,7 @@ const DEV_PREREQUISITE_SCRIPTS = [
   "compile-server:ensure",
   "ort:bundle",
   "github-cli:bundle",
-  "renderdoc:bundle",
+  ...(process.platform === "darwin" ? ["licenses:bundle"] : ["renderdoc:bundle"]),
 ];
 const ISOLATED_DEV_COMMANDS = new Set([
   DEV_ISOLATED_COMMAND,
@@ -304,7 +304,8 @@ function hasConfigArg(currentArgs) {
 }
 
 function shouldInjectDefaultReleaseFlavor(currentArgs) {
-  if (isHelpOrVersionCommand || hasConfigArg(currentArgs)) {
+  // macOS has its own platform overlay and uses system Python and Git.
+  if (process.platform === "darwin" || isHelpOrVersionCommand || hasConfigArg(currentArgs)) {
     return false;
   }
 
@@ -832,6 +833,6 @@ if (tauriResult.signal) {
 } else if (tauriResult.error || tauriResult.code !== 0) {
   process.exit(tauriResult.code ?? 1);
 } else {
-  if (requestedCommand === "build") assertClientBundle(repoRoot, edition);
+  if (requestedCommand === "build" && !isHelpOrVersionCommand) assertClientBundle(repoRoot, edition);
   process.exit(0);
 }

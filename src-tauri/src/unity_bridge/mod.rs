@@ -409,9 +409,8 @@ pub fn external_editor_default_enabled() -> bool {
     EXTERNAL_EDITOR_DEFAULT_ENABLED.load(Ordering::Relaxed)
 }
 
-/// Broker status as published by the native plugin's shared-memory state
-/// plane. `None` means the native bridge is disabled or the broker has not
-/// created the state plane for this project.
+/// Broker status from the Windows shared-memory state plane or the
+/// macOS command socket. Unavailable when the native bridge is disabled.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeBrokerStatus {
@@ -726,7 +725,22 @@ async fn query_native_broker_status_payload(
     if !native_bridge_enabled() {
         return None;
     }
+    #[cfg(not(target_os = "macos"))]
     let mut payload = read_native_broker_status_payload_from_shared_memory(project_path)?;
+    #[cfg(target_os = "macos")]
+    let mut payload: NativeBrokerStatusPayload = {
+        // The Unix broker answers snapshots directly, including during
+        // domain reloads. Never wait for a writer held by a command.
+        let response = transport::send_message_if_writer_free(
+            project_path,
+            "broker_status",
+            "",
+            Duration::from_millis(500),
+        )
+        .await
+        .ok()??;
+        serde_json::from_str(response.message.as_deref()?).ok()?
+    };
     if let Some(cursor) = cursor {
         payload.events.retain(|event| event.seq > cursor);
     } else {
@@ -2056,6 +2070,20 @@ pub async fn launch_project_with_mode_and_options(
         )
     })?;
     let process_id = child.id();
+    #[cfg(target_os = "macos")]
+    {
+        // Dropping a Child leaves a zombie on Unix. Reap only the editor
+        // we launched, independent of the UI and the Tokio runtime.
+        let mut child = child;
+        if let Err(error) = std::thread::Builder::new()
+            .name(format!("unity-wait-{process_id}"))
+            .spawn(move || {
+                let _ = child.wait();
+            })
+        {
+            eprintln!("[Locus] Failed to watch Unity Editor {process_id}: {error}");
+        }
+    }
     let checked_at_ms = unix_now_ms();
     let editor_path = editor_path.display().to_string();
     let project_path = project_path.display().to_string();

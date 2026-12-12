@@ -4,11 +4,11 @@ use fastembed::{
 };
 use hf_hub::repository::RepoTypeModel;
 use hf_hub::{split_id, HFClient, HFClientSync, HFRepositorySync};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use ndarray::{s, Array, Array2, ArrayView, Axis, Dim, Dimension, IxDynImpl};
 #[cfg(windows)]
 use ort::ep::{DirectML, ExecutionProvider, CUDA};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use ort::{
     session::{builder::GraphOptimizationLevel, Session},
     tensor::TensorElementType,
@@ -22,10 +22,10 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::sync::OnceLock;
 use std::time::Instant;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use tokenizers::{AddedToken, PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
 use url::Url;
 use walkdir::WalkDir;
@@ -486,7 +486,7 @@ fn prioritize_directml_adapter_indices(candidates: &[DirectMlAdapterCandidate]) 
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn ensure_ort_runtime_loaded() -> Result<(), String> {
     static ORT_RUNTIME_INIT: OnceLock<Result<(), String>> = OnceLock::new();
 
@@ -495,9 +495,21 @@ fn ensure_ort_runtime_loaded() -> Result<(), String> {
         .clone()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn ensure_ort_runtime_loaded() -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn init_ort_runtime_from_helpers() -> Result<(), String> {
+    let roots = crate::process_util::macos_resource_dir().into_iter();
+    #[cfg(debug_assertions)]
+    let roots = roots.chain([Path::new(env!("CARGO_MANIFEST_DIR")).join("gen")]);
+    let path = roots
+        .map(|dir| dir.join("ort-runtime/macos/libonnxruntime.dylib"))
+        .find(|path| path.is_file())
+        .ok_or("Missing libonnxruntime.dylib in Locus application resources")?;
+    load_ort_runtime(&path)
 }
 
 #[cfg(windows)]
@@ -535,13 +547,18 @@ fn init_ort_runtime_from_helpers() -> Result<(), String> {
     }
 
     let onnxruntime_path = onnxruntime_path.unwrap_or_else(|| PathBuf::from("onnxruntime.dll"));
+    load_ort_runtime(&onnxruntime_path)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn load_ort_runtime(onnxruntime_path: &Path) -> Result<(), String> {
     tracing::info!(
         log_module = "knowledge_index",
         path = %onnxruntime_path.display(),
-        "loading onnxruntime.dll for local embeddings"
+        "loading ONNX Runtime for local embeddings"
     );
 
-    ort::init_from(&onnxruntime_path)
+    ort::init_from(onnxruntime_path)
         .map_err(|error| {
             format!(
                 "Failed to load ONNX Runtime from '{}': {}",
@@ -932,7 +949,7 @@ fn embedding_runtime_restart_required(current: &EmbeddingConfig, next: &Embeddin
 
 enum LocalEmbeddingEngine {
     Fastembed(Mutex<TextEmbedding>),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Ort(Mutex<DirectMlOrtSession>),
 }
 
@@ -950,7 +967,7 @@ enum LocalOrtExecutionRoute {
     DirectMl,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Debug)]
 struct ModelConfigHints {
     num_attention_heads: Option<usize>,
@@ -958,7 +975,7 @@ struct ModelConfigHints {
     head_dim: Option<usize>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Debug)]
 struct DirectMlRuntimeAssets {
     model_file_path: PathBuf,
@@ -971,7 +988,7 @@ struct DirectMlRuntimeAssets {
     quantization: QuantizationMode,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Debug, Clone)]
 struct DirectMlInputSchema {
     input_ids_name: String,
@@ -981,7 +998,7 @@ struct DirectMlInputSchema {
     past_key_values: Vec<DirectMlPastKeyValueInput>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Debug, Clone)]
 struct DirectMlPastKeyValueInput {
     layer_index: usize,
@@ -993,12 +1010,14 @@ struct DirectMlPastKeyValueInput {
     head_dim: usize,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Debug)]
 struct DirectMlOrtSession {
     tokenizer: Tokenizer,
     session: Session,
+    #[cfg(windows)]
     route: LocalOrtExecutionRoute,
+    #[cfg(windows)]
     device_id: Option<i32>,
     device_name: String,
     input_schema: DirectMlInputSchema,
@@ -1045,7 +1064,7 @@ fn manual_pooling_from_fastembed(pooling: Pooling) -> ManualPoolingMode {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn parse_model_config_hints(config_bytes: &[u8]) -> ModelConfigHints {
     let Ok(config) = serde_json::from_slice::<serde_json::Value>(config_bytes) else {
         return ModelConfigHints {
@@ -1079,7 +1098,7 @@ fn parse_model_config_hints(config_bytes: &[u8]) -> ModelConfigHints {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn detect_directml_input_schema(
     inputs: &[ort::value::Outlet],
     config_hints: &ModelConfigHints,
@@ -1180,14 +1199,14 @@ fn detect_directml_input_schema(
     })
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Debug, Clone, Copy)]
 enum PastKeyValueInputKind {
     Key,
     Value,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Debug)]
 struct PendingPastKeyValueInput {
     key_name: Option<String>,
@@ -1198,7 +1217,7 @@ struct PendingPastKeyValueInput {
     head_dim: usize,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn matches_special_embedding_input_name(name: &str) -> bool {
     let normalized = name.trim().to_ascii_lowercase();
     normalized.contains("mask")
@@ -1207,7 +1226,7 @@ fn matches_special_embedding_input_name(name: &str) -> bool {
         || normalized.starts_with("past_key_values.")
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn find_named_tensor_input(inputs: &[ort::value::Outlet], candidates: &[&str]) -> Option<String> {
     inputs
         .iter()
@@ -1219,7 +1238,7 @@ fn find_named_tensor_input(inputs: &[ort::value::Outlet], candidates: &[&str]) -
         .map(|input| input.name().to_string())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn parse_past_key_value_input_name(name: &str) -> Option<(usize, PastKeyValueInputKind)> {
     let normalized = name.trim();
     let suffix = if normalized.ends_with(".key") {
@@ -1239,7 +1258,7 @@ fn parse_past_key_value_input_name(name: &str) -> Option<(usize, PastKeyValueInp
     Some((layer_index, suffix))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn parse_past_key_value_shape(
     input: &ort::value::Outlet,
     config_hints: &ModelConfigHints,
@@ -1271,7 +1290,7 @@ fn parse_past_key_value_shape(
     Some((*ty, rank, num_heads, head_dim))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn build_position_ids_array(attention_mask_array: &Array2<i64>) -> Array2<i64> {
     let (batch_size, sequence_length) = attention_mask_array.dim();
     let mut position_ids = Array2::<i64>::zeros((batch_size, sequence_length));
@@ -1289,7 +1308,7 @@ fn build_position_ids_array(attention_mask_array: &Array2<i64>) -> Array2<i64> {
     position_ids
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn build_zero_past_key_value_tensor(
     allocator: &ort::memory::Allocator,
     input: &DirectMlPastKeyValueInput,
@@ -1608,7 +1627,8 @@ impl LocalEmbeddingRuntime {
             }
         }
 
-        #[cfg(windows)]
+        // Qwen needs position IDs, cache inputs and last-token pooling, including on CPU.
+        #[cfg(any(windows, target_os = "macos"))]
         if normalize_device_policy(device_policy) == DEVICE_POLICY_CPU_FASTEMBED {
             return Self::build_cpu_manual_runtime(requested_model, manual_model_dir, known_model);
         }
@@ -1776,7 +1796,7 @@ impl LocalEmbeddingRuntime {
         })
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn build_cpu_manual_runtime(
         requested_model: &str,
         manual_model_dir: &Path,
@@ -1825,7 +1845,7 @@ impl EmbeddingRuntime for LocalEmbeddingRuntime {
                     .embed(texts, Some(self.batch_size.min(texts.len().max(1))))
                     .map_err(|e| format!("Local embedding failed: {}", e))
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             LocalEmbeddingEngine::Ort(session) => {
                 let mut session = session
                     .lock()
@@ -2368,7 +2388,7 @@ fn build_local_backend_signature(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const DIRECTML_OUTPUT_PRECEDENCE: &[fastembed::OutputKey] = &[
     fastembed::OutputKey::OnlyOne,
     fastembed::OutputKey::ByName("text_embeds"),
@@ -2376,8 +2396,9 @@ const DIRECTML_OUTPUT_PRECEDENCE: &[fastembed::OutputKey] = &[
     fastembed::OutputKey::ByName("last_hidden_state"),
 ];
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl DirectMlOrtSession {
+    #[cfg(windows)]
     fn new_directml(assets: DirectMlRuntimeAssets) -> Result<Self, String> {
         let tokenizer = load_local_tokenizer(&assets.tokenizer_files, LOCAL_EMBED_MAX_LENGTH)?;
         let mut attempt_errors = Vec::new();
@@ -2458,7 +2479,9 @@ impl DirectMlOrtSession {
                     return Ok(Self {
                         tokenizer,
                         session,
+                        #[cfg(windows)]
                         route: LocalOrtExecutionRoute::Cpu,
+                        #[cfg(windows)]
                         device_id: None,
                         device_name: current_cpu_device_name().unwrap_or_else(|| "CPU".to_string()),
                         input_schema,
@@ -2657,7 +2680,7 @@ fn resolve_directml_assets_for_fastembed_model(
     })
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn resolve_directml_assets_for_manual_model(
     manual_model_dir: &Path,
     requested_model: &str,
@@ -2735,7 +2758,7 @@ fn read_optional_repo_file(
     std::fs::read(&path).map_err(|error| format!("Failed to read {}: {error}", path.display()))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn load_local_tokenizer(
     tokenizer_files: &TokenizerFiles,
     max_length: usize,
@@ -2803,7 +2826,7 @@ fn load_local_tokenizer(
     Ok(tokenizer)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn add_special_tokens_from_value(
     tokenizer: &mut Tokenizer,
     value: &serde_json::Value,
@@ -2853,7 +2876,7 @@ fn add_special_tokens_from_value(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn add_special_token(
     tokenizer: &mut Tokenizer,
     token: AddedToken,
@@ -2943,7 +2966,7 @@ fn build_directml_ort_session(
     })
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn build_cpu_ort_session(
     onnx_file: &[u8],
     external_initializers: &[(String, Vec<u8>)],
@@ -3046,7 +3069,7 @@ fn directml_device_ids_to_try() -> Vec<i32> {
     prioritize_directml_adapter_indices(&candidates)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn directml_optimization_label(level: GraphOptimizationLevel) -> &'static str {
     match level {
         GraphOptimizationLevel::Disable => "disable",
@@ -3296,7 +3319,7 @@ fn query_preferred_gpu_memory_bytes() -> Option<u64> {
     Some(video_memory_info.CurrentUsage)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn pool_output_tensor(
     outputs: &[(String, Value)],
     attention_mask_array: &Array2<i64>,
@@ -3311,7 +3334,7 @@ fn pool_output_tensor(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn select_output_tensor<'a>(
     outputs: &'a [(String, Value)],
     output_key: Option<&fastembed::OutputKey>,
@@ -3335,7 +3358,7 @@ fn select_output_tensor<'a>(
         .map_err(|error| format!("Failed to extract output tensor: {error}"))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn find_output_value<'a>(
     outputs: &'a [(String, Value)],
     key: &fastembed::OutputKey,
@@ -3356,7 +3379,7 @@ fn find_output_value<'a>(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn pool_cls_output(tensor: &ArrayView<f32, Dim<IxDynImpl>>) -> Result<Array2<f32>, String> {
     match tensor.dim().ndim() {
         2 => Ok(tensor.slice(s![.., ..]).to_owned()),
@@ -3368,7 +3391,7 @@ fn pool_cls_output(tensor: &ArrayView<f32, Dim<IxDynImpl>>) -> Result<Array2<f32
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn pool_mean_output(
     token_embeddings: &ArrayView<f32, Dim<IxDynImpl>>,
     attention_mask_array: Array2<i64>,
@@ -3403,7 +3426,7 @@ fn pool_mean_output(
     Ok(&sum / &mask_sum)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn pool_last_token_output(
     token_embeddings: &ArrayView<f32, Dim<IxDynImpl>>,
     attention_mask_array: &Array2<i64>,
@@ -3442,7 +3465,7 @@ fn pool_last_token_output(
     Ok(pooled)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn normalize_embedding_values(values: &[f32]) -> Vec<f32> {
     let norm = (values.iter().map(|value| value * value).sum::<f32>()).sqrt();
     let epsilon = 1e-12;
@@ -6147,7 +6170,17 @@ mod tests {
         assert_eq!(pooling, Some(ManualPoolingMode::LastToken));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn qwen_cpu_pooling_ignores_padding_on_either_side() {
+        let mask = ndarray::arr2(&[[0, 1, 1], [1, 1, 0]]);
+        let values = ndarray::arr3(&[[[0.0], [1.0], [2.0]], [[3.0], [4.0], [0.0]]]);
+        let pooled = super::pool_last_token_output(&values.view().into_dyn(), &mask)
+            .expect("pool last non-padding token");
+        assert_eq!(pooled, ndarray::arr2(&[[2.0], [4.0]]));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn build_position_ids_array_handles_left_padding() {
         let attention_mask = ndarray::arr2(&[[0_i64, 0, 1, 1], [1_i64, 1, 1, 0]]);
@@ -6158,7 +6191,7 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn detect_directml_input_schema_recognizes_qwen_cache_inputs() {
         use ort::{
@@ -6237,7 +6270,7 @@ mod tests {
         assert_eq!(schema.past_key_values[0].rank, 4);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn directml_output_precedence_prefers_sentence_embedding_before_hidden_state() {
         let sentence_embedding_index = super::DIRECTML_OUTPUT_PRECEDENCE

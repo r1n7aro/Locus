@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runIlRepack } from "./run-ilrepack.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -191,7 +192,7 @@ async function buildBundle() {
 
   // MonoMod.RuntimeDetour is the primary assembly (keeps its public API);
   // ILRepack renames the merged assembly after the output file name.
-  run(ilRepackExe, [
+  runIlRepack(ilRepackExe, [
     "/target:library",
     "/ndebug",
     "/parallel",
@@ -200,7 +201,7 @@ async function buildBundle() {
     `/out:${tmpOutputDll}`,
     `/lib:${inputsDir}`,
     ...inputDlls,
-  ]);
+  ], repoRoot);
 
   const output = await stat(tmpOutputDll);
   if (output.size === 0) {

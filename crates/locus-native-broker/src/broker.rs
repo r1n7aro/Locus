@@ -23,6 +23,7 @@ use locus_native_protocol::{errors, managed_state, state_plane as layout};
 
 use crate::host::{HostConfig, HostRequest};
 use crate::outbox::{Outbox, EVENT_FRAME_LIMIT, REPLY_BYTE_LIMIT};
+#[cfg(windows)]
 use crate::state_plane::StatePlane;
 
 pub(crate) const STATUS_EVENT_BUFFER_LIMIT: usize = 256;
@@ -169,7 +170,9 @@ pub struct Broker {
     pub(crate) events: Mutex<VecDeque<NativeStatusEvent>>,
 
     /// Native-owned shared-memory status surface.
+    #[cfg(windows)]
     pub(crate) state_plane: Mutex<Option<StatePlane>>,
+    #[cfg(windows)]
     pub(crate) state_plane_seq: AtomicU64,
 
     /// Cancel signals recorded off the main thread. A stuck execution cannot
@@ -189,12 +192,14 @@ pub struct Broker {
     pub(crate) auth_token: Mutex<Option<String>>,
 }
 
+#[cfg(windows)]
 unsafe extern "system" {
     fn GetCurrentThreadId() -> u32;
 }
 
 impl Broker {
     pub fn new(config: HostConfig) -> Self {
+        #[cfg(windows)]
         let state_plane = StatePlane::create(&config.state_plane_name);
         Self {
             config,
@@ -208,7 +213,10 @@ impl Broker {
             heartbeat_sequence: AtomicU64::new(0),
             heartbeat_age_ms: AtomicI64::new(-1),
             sampled_heartbeat_sequence: AtomicU64::new(0),
+            #[cfg(windows)]
             main_thread_id: unsafe { GetCurrentThreadId() },
+            #[cfg(unix)]
+            main_thread_id: 0,
             active_executions: AtomicU32::new(0),
             snapshot_dirty: AtomicBool::new(true),
             editor_status: Mutex::new(String::new()),
@@ -220,7 +228,9 @@ impl Broker {
             inflight: Mutex::new(HashMap::new()),
             event_seq: AtomicU64::new(0),
             events: Mutex::new(VecDeque::new()),
+            #[cfg(windows)]
             state_plane: Mutex::new(state_plane),
+            #[cfg(windows)]
             state_plane_seq: AtomicU64::new(0),
             cancel_seq: AtomicU64::new(0),
             cancel_log: Mutex::new(VecDeque::new()),
@@ -632,6 +642,14 @@ impl Broker {
         self.snapshot_dirty.store(true, Ordering::Relaxed);
     }
 
+    #[cfg(unix)]
+    pub(crate) fn flush_status_snapshot(&self) {
+        // Unix clients request snapshots over the socket. Keep deadline
+        // processing active even if no client is polling for status.
+        self.expire_requests();
+    }
+
+    #[cfg(windows)]
     pub(crate) fn flush_status_snapshot(&self) {
         let (observed_at_ms, json) = self.shared_memory_status_json();
         if let Ok(mut guard) = self.state_plane.lock() {
@@ -1239,6 +1257,7 @@ impl Broker {
     /// Answer `main_thread_stack` from a dedicated thread: the capture sleeps
     /// between samples and may wait on the managed runtime, and the broker
     /// runtime must keep serving the pipe and the heartbeat observer.
+    #[cfg(windows)]
     pub(crate) fn capture_main_thread_stack(self: &Arc<Self>, client: u64, id: &str, message: &str) {
         let mut request = Some(message)
             .filter(|message| !message.trim().is_empty())
@@ -1378,7 +1397,12 @@ pub(crate) fn handle_line(broker: &Arc<Broker>, client: u64, line: &[u8]) {
         "status" => broker.respond_status(client, id),
         "bridge_capabilities" => broker.respond_ok(client, id, Some(broker.capabilities_string())),
         REQUEST_STATE_REQUEST => broker.respond_request_state(client, id, message),
+        #[cfg(unix)]
+        "broker_status" => broker.respond_ok(client, id, Some(broker.shared_memory_status_json().1)),
+        #[cfg(unix)]
+        "main_thread_stack" => broker.respond_error(client, id, errors::STACK_FAILED),
         // Diagnosis of a wedged main thread must not depend on it.
+        #[cfg(windows)]
         "main_thread_stack" => broker.capture_main_thread_stack(client, id, message),
         _ if kind == execution.cancel => {
             // Signal first: an execution stuck on the main thread can never

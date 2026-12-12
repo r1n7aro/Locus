@@ -75,7 +75,10 @@ describe("Markdown complex Live Preview widgets", () => {
     expect(consoleError).not.toHaveBeenCalled();
   });
 
-  it("resolves relative images once and ignores stale async DOM", async () => {
+  it.each([
+    "http://locus-binary.localhost/blob/hero",
+    "locus-binary://localhost/blob/0f8fad5b-d9cb-469f-a165-70867728950e",
+  ])("resolves relative images once and ignores stale async DOM for %s", async (url) => {
     let resolveImage: (value: { url: string; displayPath: string }) => void = () => undefined;
     const resolver = vi.fn(() => new Promise<{ url: string; displayPath: string }>((resolve) => {
       resolveImage = resolve;
@@ -91,11 +94,12 @@ describe("Markdown complex Live Preview widgets", () => {
       imageContext: { cacheKey: "checkout@7", contentPath: "docs/design.md" },
     });
 
-    expect(editor.dom.querySelectorAll(".cm-live-image-frame")).toHaveLength(2);
-    await Promise.resolve();
-    expect(resolver).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(editor.dom.querySelectorAll(".cm-live-image-frame")).toHaveLength(2);
+      expect(resolver).toHaveBeenCalledTimes(1);
+    });
     resolveImage({
-      url: "http://locus-binary.localhost/blob/hero",
+      url,
       displayPath: "Assets/Textures/Hero.png",
     });
     await Promise.resolve();
@@ -104,7 +108,7 @@ describe("Markdown complex Live Preview widgets", () => {
     const frames = editor.dom.querySelectorAll<HTMLElement>(".cm-live-image-frame");
     const images = editor.dom.querySelectorAll<HTMLImageElement>(".cm-live-image");
     await vi.waitFor(() => {
-      expect(images[0]?.src).toContain("locus-binary.localhost/blob/hero");
+      expect(images[0]?.src).toBe(url);
     });
     images[0]?.dispatchEvent(new Event("load"));
     expect(frames[0]?.dataset.state).toBe("ready");

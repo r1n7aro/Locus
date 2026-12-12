@@ -188,6 +188,10 @@ fn build_sub_window(
     // is hidden. The frontend focuses the window when it reveals it, and
     // `webview_drop_target` registers the drop targets wry misses.
     .focused(false);
+    #[cfg(target_os = "macos")]
+    if let Some(id) = crate::runtime_paths::macos_webview_store_id() {
+        builder = builder.data_store_identifier(id);
+    }
     if let Some(color) = parse_background_color(&color) {
         builder = builder.background_color(color);
     }

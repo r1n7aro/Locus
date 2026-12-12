@@ -869,6 +869,13 @@ fn locus_python_sdk_roots(app_handle: Option<&AppHandle>) -> Vec<PathBuf> {
             candidates.push(resource_dir.join(LOCUS_SDK_RESOURCE_DIR));
         }
     }
+    // Prompt generation resolves the SDK without a Tauri AppHandle.
+    #[cfg(target_os = "macos")]
+    if candidates.is_empty() {
+        if let Some(resources) = crate::process_util::macos_resource_dir() {
+            candidates.push(resources.join(LOCUS_SDK_RESOURCE_DIR));
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
             candidates.push(exe_dir.join(LOCUS_SDK_RESOURCE_DIR));

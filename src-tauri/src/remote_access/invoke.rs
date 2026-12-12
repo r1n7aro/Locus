@@ -99,7 +99,11 @@ pub async fn call(app: &Arc<AppHandle>, command: &str, args: Value) -> Result<St
 
 fn decode(response: InvokeResponse) -> Result<String, Failure> {
     match response {
-        InvokeResponse::Ok(InvokeResponseBody::Json(json)) => Ok(json),
+        InvokeResponse::Ok(InvokeResponseBody::Json(json)) => {
+            #[cfg(target_os = "macos")]
+            let json = mobile_preview_urls(json);
+            Ok(json)
+        }
         // No remotely available command returns raw bytes today; if one
         // does, it arrives as base64 text.
         InvokeResponse::Ok(InvokeResponseBody::Raw(bytes)) => {
@@ -109,6 +113,25 @@ fn decode(response: InvokeResponse) -> Result<String, Failure> {
         }
         InvokeResponse::Err(InvokeError(value)) => Err(Failure { message: error_message(&value), data: Some(value) }),
     }
+}
+
+/// Android's WebView expects the wire protocol's HTTP origin even when
+/// the desktop runs WebKit. Match only serialized preview fields so a file
+/// or message containing a URL is returned verbatim.
+#[cfg(target_os = "macos")]
+fn mobile_preview_urls(json: String) -> String {
+    use crate::binary_cache::BLOB_URL_PREFIX;
+    if !json.contains(BLOB_URL_PREFIX) {
+        return json;
+    }
+    static PREVIEW: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(&format!(
+            r#"("(?:url|blobUrl)":"){}([0-9a-f-]{{36}}")"#,
+            regex::escape(BLOB_URL_PREFIX)
+        )).unwrap()
+    });
+    let replacement = format!("${{1}}{}$2", locus_remote_protocol::BLOB_URL_PREFIX);
+    PREVIEW.replace_all(&json, replacement.as_str()).into_owned()
 }
 
 /// AppError serializes as `{code, message, ...}`; plain errors as strings.
@@ -128,6 +151,19 @@ fn error_message(value: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mobile_keeps_the_wire_origin_only_for_preview_fields() {
+        let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let local = crate::binary_cache::blob_url(id);
+        let remote = format!("{}{id}", locus_remote_protocol::BLOB_URL_PREFIX);
+        let input = json!({"blobUrl": local, "image": {"url": local}, "text": local});
+        let result: Value = serde_json::from_str(&mobile_preview_urls(input.to_string())).unwrap();
+        assert_eq!(result["blobUrl"], remote);
+        assert_eq!(result["image"]["url"], remote);
+        assert_eq!(result["text"], local);
+    }
 
     #[test]
     fn decodes_results_and_keeps_command_errors() {

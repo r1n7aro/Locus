@@ -48,7 +48,7 @@ Locus是一个Rust + Tauri + Vue.js的独立进程应用程序。
 
 ## 安装
 
-目前仅支持 Windows 系统，我们很快会完善针对 macOS 的支持。
+Windows 是主要支持平台。macOS 独立桌面端目前处于预览阶段，构建方式和功能限制见 [macOS 预览版](#macos-预览版)。
 
 我们推荐使用 Releases 中的安装包安装，安装后的配置流程见 [快速开始](https://unity.farlocus.com/overview/install-and-setup)。
 
@@ -61,6 +61,24 @@ Locus 当前支持 Windows 系统上的 Unity 2021 或更高版本。
 ## 从源代码构建
 
 当前仓库使用 `bun` + `Tauri 2`，目前以 Windows 作为主要开发与构建平台。
+
+### macOS 预览版
+
+支持在 Apple Silicon 或 Intel Mac 上构建，系统需为 macOS 14 或更高版本。打开与芯片匹配的 DMG，将 **Locus** 拖入“应用程序”后从那里启动。预览版使用临时签名，未经 Apple 公证。如果系统拦截，请先确认来源并核对校验值，再参考 Apple 的[打开应用说明](https://support.apple.com/zh-cn/102445)。
+
+需要使用 Git 或 Python 的工具依赖本机安装的 Git 和 Python 3。C# 服务优先使用系统的 .NET 10，缺少时会在首次使用时下载并校验运行时。安装或更新 Unity 插件前，请先关闭对应项目的 Unity 编辑器。Locus 使用独立窗口，暂不支持 WebView2 嵌入、GPU 画面输出、Windows 进程钩子、共享内存状态探针和 RenderDoc。本地嵌入模型使用 CPU。
+
+在 Mac 上安装 Xcode 命令行工具、通过 rustup 安装的稳定版 Rust、Bun 和 .NET 10 SDK，然后在仓库根目录执行以下命令。
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+bun install --frozen-lockfile
+bun run build:macos
+```
+
+DMG 位于 `src-tauri/target/release/bundle/dmg/`，桌面应用的架构与构建机器一致。Unity 和 Blender 插件均支持两种架构。仅开发调试时，首次运行 `bun tauri dev` 前先执行 `bun run unity:bundle` 和 `bun run blender:bundle-native`，修改插件源码后需重新构建插件。
+
+GitHub Actions 中的 **macOS desktop** 工作流分别在两种架构的 Mac 上构建并检查 DMG。手动运行会保存构建产物。推送 `macos-v*` 标签后，两项检查都通过才会发布 GitHub 预发行版及 SHA-256 校验文件。
 
 ### 开发时运行
 

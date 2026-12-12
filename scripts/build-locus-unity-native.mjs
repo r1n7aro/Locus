@@ -13,6 +13,7 @@ import { copyFileSync, existsSync, rmSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildMacDylib } from "./macos-native.mjs";
 import { readDllExports, readExportList } from "./native-dll-exports.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,16 @@ function run(command, args, options = {}) {
 
 if (!existsSync(manifest)) {
   throw new Error(`missing native plugin crate: ${manifest}`);
+}
+
+if (process.platform === "darwin") {
+  // WebView2 and GPU rendering are Windows-only modules.
+  const expected = readExportList(exportList)
+    .filter((name) => !/^locus_(render|webview)_/.test(name));
+  const lib = buildMacDylib(crateDir, expected);
+  copyFileSync(lib, path.join(destDir, "..", path.basename(lib)));
+  console.log(`[locus] Unity native plugin built: ${lib}`);
+  process.exit(0);
 }
 
 run("cargo", ["build", "--release", "--manifest-path", manifest]);

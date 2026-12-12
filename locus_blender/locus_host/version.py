@@ -1,5 +1,7 @@
 """Versions the Locus host add-on reports to Locus."""
 
+import sys
+
 # Wire protocol between Locus and this host (envelope payload shapes).
 HOST_PROTOCOL = 1
 # Broker C ABI the host expects (`locus_protocol_version`).
@@ -15,6 +17,6 @@ HOST_CAPABILITIES = (
     "blender_session_namespace_v1",
     "blender_undo_batch_v1",
     "blender_look_v1",
-    "blender_shm_v1",
+    *(("blender_shm_v1",) if sys.platform == "win32" else ()),
     "blender_reload_host_v1",
 )

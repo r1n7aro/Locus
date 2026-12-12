@@ -2416,10 +2416,11 @@ pub async fn unity_embed_status(
     let runtime = scope.runtime().clone();
     let canonical_ref = WorkspaceRef::for_runtime(&runtime);
     let pipe_name = control_pipe_name_for_project_path(&runtime.root().to_string_lossy());
+    let supported = cfg!(windows);
     Ok(UnityEmbedStatus {
-        ok: true,
-        runtime: "webview2".to_string(),
-        message: "pong".to_string(),
+        ok: supported,
+        runtime: if supported { "webview2" } else { "unsupported" }.to_string(),
+        message: if supported { "pong" } else { "Unity embedding requires Windows" }.to_string(),
         pipe_name,
         window_label: unity_embed_window_label_for_scope(&canonical_ref, DEFAULT_WINDOW_ID),
         checkout_id: runtime.checkout_id().to_string(),

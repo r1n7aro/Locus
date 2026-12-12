@@ -12,6 +12,10 @@ pub fn host_source_dir() -> Option<PathBuf> {
         let mut candidates = Vec::new();
         #[cfg(debug_assertions)]
         candidates.extend([PathBuf::from("../locus_blender"), PathBuf::from("locus_blender")]);
+        #[cfg(target_os = "macos")]
+        if let Some(resources) = crate::process_util::macos_resource_dir() {
+            candidates.push(resources.join("locus_blender"));
+        }
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
                 #[cfg(debug_assertions)]
@@ -46,6 +50,9 @@ pub fn bootstrap_script() -> Option<PathBuf> {
 /// Directory where Locus keeps Blender state shared with the host add-on
 /// (`instances/` registry, `disabled` marker). Overridable for isolated tests.
 pub fn locus_blender_data_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    let base = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(target_os = "macos"))]
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);

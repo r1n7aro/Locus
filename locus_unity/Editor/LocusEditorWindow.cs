@@ -242,16 +242,27 @@ namespace Locus
         [MenuItem("Window/Locus")]
         public static void OpenWindow()
         {
+#if UNITY_EDITOR_OSX
+            // WebView2 embedding is Windows-only. LaunchServices also
+            // activates an existing standalone Locus instance.
+            Process.Start(new ProcessStartInfo("/usr/bin/open", "-b com.locus.app")
+            {
+                UseShellExecute = false
+            })?.Dispose();
+#else
             LocusEditorWindow window = GetWindow<LocusEditorWindow>();
             window.ConfigureFrontendWindow(DefaultWindowId, TargetKindSession, "", "Locus");
             window.minSize = new Vector2(360f, 420f);
             window.Show();
             if (OverlaySyncEnabled)
                 window.SendOpenOrUpdate(true);
+#endif
         }
 
         internal static string OpenFrontendWindowFromJson(string json)
         {
+            if (!LocusWebViewNative.Supported)
+                throw new NotSupportedException("Use the standalone Locus app on this platform.");
             OpenFrontendWindowRequest request = ParseOpenFrontendWindowRequest(json);
             LocusEditorWindow window = OpenFrontendWindow(
                 request.windowId,
@@ -529,7 +540,7 @@ namespace Locus
                 return _embedFeatureEnabled;
 
             _nextEmbedFeatureProbeAt = now + EmbedFeatureProbeIntervalSeconds;
-            bool enabled = !File.Exists(GetEmbedDisabledMarkerPath());
+            bool enabled = LocusWebViewNative.Supported && !File.Exists(GetEmbedDisabledMarkerPath());
             if (!_embedFeatureInitialized)
             {
                 _embedFeatureInitialized = true;

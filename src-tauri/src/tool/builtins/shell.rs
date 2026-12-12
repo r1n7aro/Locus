@@ -776,7 +776,9 @@ async fn run_interactive_command(
             build_interactive_sh_script(sh_command, workdir, script_envs, &marker_path),
         )
     };
-    if let Err(error) = std::fs::write(&script_path, &script_content) {
+    #[cfg(target_os = "macos")]
+    let script_path = script_path.with_extension("command");
+    if let Err(error) = write_interactive_script(&script_path, &script_content) {
         return ToolResult {
             output: format!(
                 "Failed to prepare the interactive command script: {}",
@@ -786,7 +788,6 @@ async fn run_interactive_command(
         };
     }
     let mut temp_files = InteractiveTempFiles(vec![script_path.clone(), marker_path.clone()]);
-
     let (child, launcher_path) = match spawn_interactive_terminal(
         &script_path,
         use_cmd_script,
@@ -795,10 +796,11 @@ async fn run_interactive_command(
         &temp_dir,
         &run_id,
         process_owner,
-    ) {
+    )
+    .await
+    {
         Ok(spawned) => spawned,
         Err(message) => {
-            let _ = std::fs::remove_file(&script_path);
             return ToolResult {
                 output: message,
                 is_error: true,
@@ -810,6 +812,26 @@ async fn run_interactive_command(
     }
 
     wait_for_interactive_exit(&marker_path, timeout_ms, child, raw_command).await
+}
+
+fn write_interactive_script(path: &Path, script: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Terminal.app launches .command files directly. Only the current
+        // user should be able to read the exported command environment.
+        options.mode(if cfg!(target_os = "macos") { 0o700 } else { 0o600 });
+    }
+    let mut file = options.open(path)?;
+    if let Err(error) = file.write_all(script.as_bytes()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
 }
 
 struct InteractiveTempFiles(Vec<PathBuf>);
@@ -906,7 +928,7 @@ fn read_interactive_exit_code(marker_path: &Path) -> Option<i32> {
 }
 
 #[cfg(target_os = "windows")]
-fn spawn_interactive_terminal(
+async fn spawn_interactive_terminal(
     script_path: &Path,
     use_cmd_script: bool,
     workdir: &str,
@@ -965,7 +987,7 @@ fn spawn_interactive_terminal(
 }
 
 #[cfg(target_os = "macos")]
-fn spawn_interactive_terminal(
+async fn spawn_interactive_terminal(
     script_path: &Path,
     _use_cmd_script: bool,
     _workdir: &str,
@@ -974,30 +996,27 @@ fn spawn_interactive_terminal(
     _run_id: &str,
     _process_owner: ProcessOwner,
 ) -> Result<(Option<ManagedChild>, Option<PathBuf>), String> {
-    // Terminal.app does not inherit our environment; the script exports it.
-    let invocation = format!("/bin/sh '{}'", script_path.display());
-    let escaped = invocation.replace('\\', "\\\\").replace('"', "\\\"");
-    let mut cmd = async_command("osascript");
-    cmd.arg("-e")
-        .arg("tell application \"Terminal\" to activate")
-        .arg("-e")
-        .arg(format!(
-            "tell application \"Terminal\" to do script \"{}\"",
-            escaped
+    // Pass the path to Launch Services verbatim. This handles quoted paths
+    // and requires no permission to automate Terminal using Apple Events.
+    let output = async_command("/usr/bin/open")
+        .args(["-a", "Terminal"])
+        .arg(script_path)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|error| format!("Failed to open Terminal: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Failed to open Terminal: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
         ));
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    match cmd.spawn() {
-        // osascript returns as soon as the Terminal window is created, so the
-        // child is not useful for tracking the command itself.
-        Ok(_) => Ok((None, None)),
-        Err(error) => Err(format!("Failed to open Terminal: {}", error)),
     }
+    // open exits once Terminal starts. The script writes the exit marker.
+    Ok((None, None))
 }
 
 #[cfg(target_os = "linux")]
-fn spawn_interactive_terminal(
+async fn spawn_interactive_terminal(
     script_path: &Path,
     _use_cmd_script: bool,
     _workdir: &str,
@@ -1422,6 +1441,21 @@ mod tests {
             // back to lossy; the call must simply not panic.
             assert!(!decoded.is_empty());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interactive_script_is_private_and_launchable_by_terminal_on_macos() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("Locus user's script.command");
+        write_interactive_script(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        let mode = script.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+        if cfg!(target_os = "macos") {
+            assert_ne!(mode & 0o100, 0);
+        }
+        assert!(write_interactive_script(&script, "replacement").is_err());
     }
 
     #[test]

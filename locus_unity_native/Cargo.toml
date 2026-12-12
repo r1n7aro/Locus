@@ -20,8 +20,7 @@ locus-native-broker = { path = "../crates/locus-native-broker" }
 serde_json = "1.0.151"
 
 # Windows-only: the overlay client, WebView2 embedding and GPU output. The
-# broker itself comes from `locus-native-broker`. Non-Windows builds compile
-# inert FFI stubs.
+# broker itself comes from `locus-native-broker` on Windows and macOS.
 [target.'cfg(windows)'.dependencies]
 locus_gpu_transport = { path = "../locus_gpu_transport" }
 tokio = { version = "1.53.1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }

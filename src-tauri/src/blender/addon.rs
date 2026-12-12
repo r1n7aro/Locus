@@ -201,7 +201,7 @@ fn is_versioned_dll(path: &Path) -> bool {
     path.file_name()
         .map(|name| {
             let name = name.to_string_lossy();
-            name.starts_with("locus_blender_native_") && name.ends_with(".dll")
+            name.starts_with("locus_blender_native_") && (name.ends_with(".dll") || name.ends_with(".dylib"))
         })
         .unwrap_or(false)
 }

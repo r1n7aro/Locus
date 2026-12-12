@@ -63,9 +63,14 @@ fn clear_start_error() {
 /// Locate the published sidecar directory (`LocusCompileServer.dll` + deps).
 /// Dev builds publish to `src-tauri/gen/compile-server` via
 /// `bun run compile-server:bundle`; bundles ship it as the `compile-server/`
-/// resource directory next to the executable.
+/// resource directory (Contents/Resources on macOS).
 pub fn find_server_dll() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
+
+    #[cfg(target_os = "macos")]
+    if let Some(resources) = crate::process_util::macos_resource_dir() {
+        candidates.push(resources.join("compile-server"));
+    }
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {

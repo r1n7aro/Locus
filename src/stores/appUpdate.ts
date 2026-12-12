@@ -51,6 +51,8 @@ export const useAppUpdateStore = defineStore("appUpdate", () => {
   const currentChannel = ref<AppUpdateChannel>("stable");
   /** The running installer flavor bundles the Locus Remote app; updates keep it. */
   const bundlesRemoteApp = ref(false);
+  const platform = ref<string>();
+  const arch = ref<string>();
   const preferredUpdateChannel = computed<AppUpdateChannel | null>({
     get: readPreferredUpdateChannel,
     set: (value) => saveSetting(UPDATE_CHANNEL_SETTING_KEY, value ?? "auto"),
@@ -78,7 +80,7 @@ export const useAppUpdateStore = defineStore("appUpdate", () => {
       sourceBaseUrl.value || undefined,
       sourceKind.value ?? "remote",
       currentChannel.value,
-      { remoteApp: bundlesRemoteApp.value },
+      { remoteApp: bundlesRemoteApp.value, platform: platform.value, arch: arch.value },
     );
   });
 
@@ -165,6 +167,8 @@ export const useAppUpdateStore = defineStore("appUpdate", () => {
           throw new Error("Missing update manifest");
         }
 
+        platform.value = nextManifestResult.platform;
+        arch.value = nextManifestResult.arch;
         manifest.value = nextManifestResult.manifest;
         sourceKind.value = nextManifestResult.sourceKind;
         sourceBaseUrl.value = nextManifestResult.sourceBaseUrl;

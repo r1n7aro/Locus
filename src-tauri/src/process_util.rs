@@ -11,6 +11,48 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 const GIT_VERSION_TIMEOUT: Duration = Duration::from_millis(1500);
 const GITHUB_CLI_VERSION_TIMEOUT: Duration = Duration::from_millis(1500);
 
+/// Resolve packaged resources even for services that start before Tauri setup.
+/// A bare Cargo binary must not pick up an unrelated ../Resources directory.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_resource_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let contents = exe.parent()?.parent()?;
+    if !contents.ends_with("Contents") || !exe.parent()?.ends_with("MacOS") {
+        return None;
+    }
+    Some(contents.join("Resources"))
+}
+
+/// Identity shared by the Unity and Blender probes. A PID can be reused, so
+/// also compare the start time when a previously launched editor reconnects.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_process_started_ms(pid: u32) -> Result<Option<u64>, String> {
+    let pid = i32::try_from(pid)
+        .ok()
+        .filter(|pid| *pid > 0)
+        .ok_or_else(|| format!("Invalid process id: {pid}"))?;
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    // SAFETY: PROC_PIDTBSDINFO writes one proc_bsdinfo. Only read the
+    // output after checking that the kernel returned the entire structure.
+    let count = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size)
+    };
+    if count != size {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(None);
+        }
+        return Err(format!("Could not inspect process {pid}: {error}"));
+    }
+    // SAFETY: proc_pidinfo returned sizeof(proc_bsdinfo) above.
+    let info = unsafe { info.assume_init() };
+    if info.pbi_status == libc::SZOMB {
+        return Ok(None);
+    }
+    Ok(Some(info.pbi_start_tvsec * 1000 + info.pbi_start_tvusec / 1000))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProcessOwner {
     pub session_id: Option<String>,

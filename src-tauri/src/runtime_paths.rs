@@ -210,6 +210,8 @@ impl ParsedRuntimeArgs {
             let system_temp = ensure_directory(&root.join("system-temp"), "system temp directory")?;
             std::env::set_var("TEMP", &system_temp);
             std::env::set_var("TMP", &system_temp);
+            #[cfg(unix)]
+            std::env::set_var("TMPDIR", &system_temp);
         }
         Ok(())
     }
@@ -226,10 +228,19 @@ fn print_runtime_help() {
   --locus-log-dir <dir>            Directory containing locus.log\n\
   --locus-workspace <dir>          Initial workspace\n\
   --locus-worktree-root <dir>      Base directory for new worktrees in this process\n\
-  --locus-webview-data-dir <dir>   WebView2 profile and local storage\n\
+  --locus-webview-data-dir <dir>   WebView profile (profile key on macOS)\n\
   --locus-skip-onboarding          Open directly in Chat for this runtime\n\
   --locus-runtime-help             Show this help"
     );
+}
+
+// WebKit takes a UUID instead of a directory. Map the same profile directory
+// to the same WKWebsiteDataStore across all windows and app restarts. Without
+// an override, leave the default store untouched.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_webview_store_id() -> Option<[u8; 16]> {
+    let path = std::env::var_os(WEBVIEW_DATA_DIR_ENV)?;
+    Some(uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, path.as_encoded_bytes()).into_bytes())
 }
 
 pub(crate) fn runtime_config_dir_from_env() -> Result<Option<PathBuf>, String> {

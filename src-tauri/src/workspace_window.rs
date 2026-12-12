@@ -255,8 +255,14 @@ pub fn build_workspace_window(
         .unwrap_or_else(|| "Locus".into());
     let popup_app = app_handle.clone();
     let popup_owner_label = label.to_string();
-    let window = WebviewWindowBuilder::from_config(app_handle, &config)
-        .map_err(|error| error.to_string())?
+    let builder = WebviewWindowBuilder::from_config(app_handle, &config)
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    let builder = match crate::runtime_paths::macos_webview_store_id() {
+        Some(id) => builder.data_store_identifier(id),
+        None => builder,
+    };
+    let window = builder
         .on_new_window(move |url, features| {
             crate::shared_workbench_window::handle_new_window(
                 &popup_app,

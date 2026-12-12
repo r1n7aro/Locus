@@ -7,7 +7,7 @@ import type {
   AppUpdateInstallerDownload,
   AppUpdateLocaleEntry,
   AppUpdateManifest,
-  AppUpdateManifestFetchResult,
+  AppUpdateManifestFetchResult as ManifestFetchResult,
   AppUpdateSourceKind,
 } from "../types";
 import { ipcInvoke } from "./ipc";
@@ -18,6 +18,14 @@ const STABLE_UPDATE_CHANNEL: AppUpdateChannel = "stable";
 const EXPERIMENTAL_UPDATE_CHANNEL: AppUpdateChannel = "experimental";
 const SEMVER_PATTERN =
   /^v?(?<core>\d+(?:\.\d+)*)(?:-(?<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+(?<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/i;
+
+// Only the native host can identify the architecture of WKWebView.
+interface UpdateTarget {
+  platform?: string;
+  arch?: string;
+}
+
+type AppUpdateManifestFetchResult = ManifestFetchResult & UpdateTarget;
 
 type ParsedVersion = {
   core: number[];
@@ -115,6 +123,8 @@ export function isAppUpdateManifestFetchResult(value: unknown): value is AppUpda
     isAppUpdateManifest(record.manifest)
     && isAppUpdateSourceKind(record.sourceKind)
     && isNonEmptyString(record.sourceBaseUrl)
+    && (record.platform === undefined || isNonEmptyString(record.platform))
+    && (record.arch === undefined || isNonEmptyString(record.arch))
   );
 }
 
@@ -279,9 +289,15 @@ export function resolveUpdateUrl(url: string, baseUrl = DOCS_BASE_URL): string {
 }
 
 /** What the running build bundles, so an update keeps its installer flavor. */
-export interface AppUpdateInstallerPreferences {
+export interface AppUpdateInstallerPreferences extends UpdateTarget {
   /** The running build includes the Locus Remote Android app. */
   remoteApp?: boolean;
+}
+
+function normalizeArch(arch: string | undefined): string | undefined {
+  if (arch === "aarch64") return "arm64";
+  if (arch === "x86_64") return "x64";
+  return arch;
 }
 
 function selectInstaller(
@@ -292,8 +308,13 @@ function selectInstaller(
     return null;
   }
 
-  const platformInstallers = installers.filter((installer) => installer.platform === "windows");
-  const candidates = platformInstallers.length > 0 ? platformInstallers : installers;
+  // WKWebView reports MacIntel on Apple silicon too. Use the native app target.
+  const platform = preferences.platform ?? "windows";
+  const candidates = installers.filter((installer) =>
+    installer.platform === platform
+    && (platform !== "macos" || installer.arch === "universal"
+      || normalizeArch(installer.arch) === normalizeArch(preferences.arch)),
+  );
   const selfContained = candidates.filter((installer) =>
     !installer.requiresSystemPython && !installer.requiresSystemGit,
   );
@@ -372,8 +393,9 @@ export function resolveAppUpdateInfo(
 
   const installers = sanitizeInstallers(manifest.installers, sourceBaseUrl);
   const installer = selectInstaller(installers, installerPreferences);
+  if (installerPreferences.platform === "macos" && !installer) return null;
   const changelogUrl = resolveUpdateUrl(localeEntry.changelogUrl, sourceBaseUrl);
-  const releaseUrl = resolveGitHubReleaseUrl(localeEntry, installers, sourceBaseUrl);
+  const releaseUrl = resolveGitHubReleaseUrl(localeEntry, installer ? [installer] : installers, sourceBaseUrl);
   const currentChannel = normalizeAppUpdateChannel(currentReleaseChannel);
   const latestChannel = resolveAppReleaseChannel(manifest.version, manifest.channel);
 

@@ -104,6 +104,7 @@ const imageResolverCaches = new WeakMap<MarkdownImageResolver, Map<string, Promi
 function safeImageUrl(source: string): string | null {
   const normalized = source.startsWith("//") ? `https:${source}` : source.trim();
   if (/^https?:\/\//i.test(normalized)) return normalized;
+  if (/^locus-binary:\/\/localhost\/blob\/[0-9a-f-]{36}$/i.test(normalized)) return normalized;
   if (/^blob:/i.test(normalized)) return normalized;
   if (/^data:image\/[a-z0-9.+-]+(?:;[a-z0-9=+/-]+)*,/i.test(normalized)) return normalized;
   return null;

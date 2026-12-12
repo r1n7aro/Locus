@@ -1,8 +1,8 @@
 //! Blender installation table (app level).
 //!
-//! Sources: Program Files, Steam libraries, PATH, the `.blend` file
+//! Sources: Applications, Program Files, Steam libraries, PATH, the `.blend` file
 //! association, running processes, and paths added in Settings. Each
-//! `blender.exe` is probed once by running Blender itself with `probe.py`
+//! executable is probed once by running Blender itself with `probe.py`
 //! (Blender reports its version, Python and user scripts directory, which
 //! custom builds name differently); results are cached by path, size and
 //! modification time in `blender_installations.json`.
@@ -168,6 +168,10 @@ pub fn support_status(probe: Option<&ProbeInfo>) -> SupportStatus {
 
 pub fn normalize_path(path: &Path) -> String {
     let resolved = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(target_os = "macos")]
+    if resolved.is_absolute() {
+        return resolved.to_string_lossy().into_owned();
+    }
     resolved.to_string_lossy().replace('/', "\\").to_ascii_lowercase()
 }
 
@@ -216,6 +220,10 @@ fn push(found: &mut BTreeMap<String, (PathBuf, BTreeSet<InstallationSource>)>, p
     if !path.is_file() {
         return;
     }
+    #[cfg(target_os = "macos")]
+    if !has_blender_layout(&path) {
+        return;
+    }
     let key = normalize_path(&path);
     found
         .entry(key)
@@ -224,6 +232,25 @@ fn push(found: &mut BTreeMap<String, (PathBuf, BTreeSet<InstallationSource>)>, p
         .insert(source);
 }
 
+#[cfg(target_os = "macos")]
+fn program_files_candidates() -> Vec<PathBuf> {
+    let mut roots = vec![PathBuf::from("/Applications")];
+    if let Some(home) = dirs::home_dir() {
+        roots.push(home.join("Applications"));
+    }
+    roots.into_iter()
+        .filter_map(|root| std::fs::read_dir(root).ok())
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            name.starts_with("blender") && name.ends_with(".app")
+        })
+        .map(|entry| entry.path().join("Contents/MacOS/Blender"))
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
 fn program_files_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     for var in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
@@ -241,7 +268,11 @@ fn program_files_candidates() -> Vec<PathBuf> {
 }
 
 fn steam_candidates() -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    let roots: Vec<_> = dirs::data_local_dir().into_iter().map(|base| base.join("Steam")).collect();
+    #[cfg(not(target_os = "macos"))]
     let mut roots = vec![PathBuf::from(r"C:\Program Files (x86)\Steam")];
+    #[cfg(not(target_os = "macos"))]
     if let Some(base) = std::env::var_os("ProgramFiles(x86)") {
         roots.push(PathBuf::from(base).join("Steam"));
     }
@@ -261,15 +292,17 @@ fn steam_candidates() -> Vec<PathBuf> {
             }
         }
     }
+    let exe = if cfg!(target_os = "macos") { "Blender.app/Contents/MacOS/Blender" } else { "blender.exe" };
     libraries
         .into_iter()
-        .map(|library| library.join("steamapps").join("common").join("Blender").join("blender.exe"))
+        .map(|library| library.join("steamapps").join("common").join("Blender").join(exe))
         .collect()
 }
 
 fn path_candidates() -> Vec<PathBuf> {
+    let exe = if cfg!(target_os = "macos") { "blender" } else { "blender.exe" };
     std::env::var_os("PATH")
-        .map(|value| std::env::split_paths(&value).map(|dir| dir.join("blender.exe")).collect())
+        .map(|value| std::env::split_paths(&value).map(|dir| dir.join(exe)).collect())
         .unwrap_or_default()
 }
 
@@ -312,7 +345,7 @@ fn file_association_candidates() -> Vec<PathBuf> {
 }
 
 fn running_candidates() -> Vec<PathBuf> {
-    super::process::list_named("blender.exe")
+    super::process::list_named(super::process::BLENDER_IMAGE)
         .into_iter()
         .filter_map(|process| process.image_path.map(PathBuf::from))
         .collect()
@@ -509,7 +542,7 @@ impl AddError {
 
     pub fn detail(&self) -> String {
         match self {
-            AddError::NotFound => "blender.exe was not found at this location".to_string(),
+            AddError::NotFound => "Blender was not found at this location".to_string(),
             AddError::NotBlender => "this file is not a Blender executable".to_string(),
             AddError::AlreadyAdded => "this Blender is already in the list".to_string(),
             AddError::TooOld(version) => version.clone(),
@@ -518,11 +551,15 @@ impl AddError {
     }
 }
 
-/// Every Blender build ships `<major>.<minor>/scripts` next to the
-/// executable. Checked before probing so a wrong pick is never executed with
+/// Blender ships `<major>.<minor>/scripts` in Resources on macOS, next
+/// to the executable on Windows. A wrong pick is never executed with
 /// Blender's arguments.
 fn has_blender_layout(exe: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    let exe = &dunce::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
     let Some(dir) = exe.parent() else { return false };
+    #[cfg(target_os = "macos")]
+    let dir = if dir.ends_with("MacOS") { dir.with_file_name("Resources") } else { dir.to_path_buf() };
     let Ok(entries) = std::fs::read_dir(dir) else { return false };
     entries.flatten().any(|entry| {
         let name = entry.file_name();
@@ -539,11 +576,12 @@ fn has_blender_layout(exe: &Path) -> bool {
     })
 }
 
-/// The file a user picked → the `blender.exe` to probe: a folder or
-/// `blender-launcher.exe` maps to the `blender.exe` beside it.
+/// Resolve the selected app bundle, installation directory or Windows launcher.
 fn manual_executable(path: &str) -> Result<PathBuf, AddError> {
     let mut exe = PathBuf::from(path.trim());
-    if exe.is_dir() {
+    if cfg!(target_os = "macos") && exe.is_dir() && exe.extension().is_some_and(|ext| ext == "app") {
+        exe = exe.join("Contents/MacOS/Blender");
+    } else if exe.is_dir() {
         exe = exe.join("blender.exe");
     } else if exe
         .file_name()
@@ -560,7 +598,7 @@ fn manual_executable(path: &str) -> Result<PathBuf, AddError> {
     Ok(exe)
 }
 
-/// Settings > Blender > Add: accept `blender.exe` or its folder; probe now.
+/// Settings > Blender > Add: accept an app bundle or executable; probe now.
 pub async fn add_manual(path: &str) -> Result<Installation, AddError> {
     let exe = manual_executable(path)?;
     let key = normalize_path(&exe);
@@ -718,6 +756,20 @@ mod tests {
         let cached = serde_json::to_string(&probe).unwrap();
         assert!(cached.contains("versionString"));
         assert_eq!(serde_json::from_str::<ProbeInfo>(&cached).unwrap(), probe);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_bundle_requires_versioned_scripts_in_resources() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Blender 4.2.app");
+        let exe = app.join("Contents/MacOS/Blender");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, []).unwrap();
+        assert_eq!(manual_executable(&app.to_string_lossy()), Err(AddError::NotBlender));
+        std::fs::create_dir_all(app.join("Contents/Resources/4.2/scripts")).unwrap();
+        assert_eq!(manual_executable(&app.to_string_lossy()).unwrap(), exe);
+        assert_eq!(normalize_path(&exe), dunce::canonicalize(&exe).unwrap().to_string_lossy());
     }
 
     #[test]

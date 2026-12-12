@@ -43,7 +43,13 @@ const PLUGIN_REQUIRED_SOURCE_FILES: &[&str] = &[
     "Editor/Detour/Locus.Detour.dll.meta",
     "Editor/HotReload/Locus.HotReload.Runtime.dll",
     "Editor/HotReload/Locus.HotReload.Runtime.dll.meta",
+    #[cfg(target_os = "macos")]
+    "Editor/Native/liblocus_unity_native.dylib",
+    #[cfg(not(target_os = "macos"))]
     "Editor/Native/x86_64/locus_unity_native.dll",
+    #[cfg(target_os = "macos")]
+    "Editor/Native/liblocus_unity_native.dylib.meta",
+    #[cfg(not(target_os = "macos"))]
     "Editor/Native/x86_64/locus_unity_native.dll.meta",
 ];
 /// Broker DLL file names used before the native crate split. A plugin update
@@ -58,6 +64,9 @@ const PLUGIN_REQUIRED_DLL_FILES: &[&str] = &[
     "Editor/Roslyn/Locus.Roslyn.dll",
     "Editor/Detour/Locus.Detour.dll",
     "Editor/HotReload/Locus.HotReload.Runtime.dll",
+    #[cfg(target_os = "macos")]
+    "Editor/Native/liblocus_unity_native.dylib",
+    #[cfg(not(target_os = "macos"))]
     "Editor/Native/x86_64/locus_unity_native.dll",
 ];
 
@@ -81,6 +90,11 @@ pub fn find_plugin_source_dir() -> Option<std::path::PathBuf> {
         std::path::PathBuf::from("../locus_unity"), // dev: src-tauri/../locus_unity
         std::path::PathBuf::from("locus_unity"),    // dev: cwd/locus_unity
     ]);
+
+    #[cfg(target_os = "macos")]
+    if let Some(resources) = crate::process_util::macos_resource_dir() {
+        candidates.push(resources.join("locus_unity"));
+    }
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
@@ -260,6 +274,15 @@ fn should_skip_plugin_source_entry(source_dir: &Path, path: &Path) -> bool {
     }
 
     if rel == PLUGIN_HASH_FILE {
+        return true;
+    }
+
+    // Metadata for both platforms is tracked. Do not install an orphan
+    // .meta file for a native binary that this desktop package omits.
+    if rel.starts_with("Editor/Native/")
+        && (rel.ends_with(".dylib.meta") || rel.ends_with(".dll.meta"))
+        && !path.with_extension("").is_file()
+    {
         return true;
     }
 
@@ -881,6 +904,11 @@ mod tests {
             &source_root.join("Editor/HotReload/Locus.HotReload.Runtime.dll.meta"),
             b"meta",
         );
+        #[cfg(target_os = "macos")]
+        {
+            write_file(&source_root.join("Editor/Native/liblocus_unity_native.dylib"), b"native");
+            write_file(&source_root.join("Editor/Native/liblocus_unity_native.dylib.meta"), b"meta");
+        }
         write_file(
             &source_root.join("Editor/Native/x86_64/locus_unity_native.dll"),
             b"dll",

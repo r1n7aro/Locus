@@ -48,7 +48,7 @@ If Locus were implemented inside the Unity Editor, or designed as an MCP server,
 
 ## Installation
 
-Windows is currently the only supported platform. We plan to add macOS support soon.
+Windows is the primary platform. An experimental standalone macOS desktop build is available from source. See [macOS preview](#macos-preview) for requirements and limitations.
 
 We recommend installing from the Releases build. For the post-installation setup flow, see [Quick Start](https://unity.farlocus.com/en/overview/install-and-setup).
 
@@ -61,6 +61,24 @@ If you encounter compatibility issues on older Unity versions, please report the
 ## Build from Source
 
 This repository uses `bun` + `Tauri 2`, with Windows as the primary development and build platform.
+
+### macOS preview
+
+Use macOS 14 or later on Apple Silicon or Intel. Open the DMG for your Mac, drag **Locus** to **Applications**, then launch it from there. Preview builds are ad-hoc signed and have no Apple notarization. Verify the source and checksum before using Apple's [Open Anyway](https://support.apple.com/en-us/102445) option if prompted.
+
+Locus uses system Git and Python 3. Install them before using tools that require them. The C# services use .NET 10 or download a verified runtime on first use. Close the project's Unity Editor before installing or updating its Locus plug-in. Run Locus in a separate window. WebView2 embedding, GPU output, Windows process hooks, the shared-memory state probe and RenderDoc are unavailable. Local embeddings use the CPU.
+
+To build on a Mac, install Xcode Command Line Tools, stable Rust via rustup, Bun and the .NET 10 SDK. Run these commands at the repository root.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+bun install --frozen-lockfile
+bun run build:macos
+```
+
+The DMG in `src-tauri/target/release/bundle/dmg/` targets the build machine's architecture. Both editor plug-ins are universal. To start development without packaging, run `bun run unity:bundle` and `bun run blender:bundle-native` once before `bun tauri dev`. Rebuild those plug-ins after changing their sources.
+
+The **macOS desktop** workflow builds and checks the DMGs on native runners. Manual runs save artifacts. Pushing a `macos-v*` tag publishes both DMGs and their SHA-256 checksums as a GitHub prerelease after both checks pass.
 
 ### Run in Development
 

@@ -17,6 +17,8 @@
     "release": "bun run release:generate && bun run release:verify-version && bun run docs:validate",
     "build": "bun run typecheck && vite build",
     "build:tauri": "bun run build:tauri:with_embed_python_git",
+    "build:tauri:macos": "bun run unity:bundle && bun run blender:bundle-native && bun run compile-server:bundle && bun run ort:bundle && bun run github-cli:bundle && bun run licenses:bundle && bun run view-runtime:export && bun run build",
+    "build:macos": "bun run tauri build --bundles app,dmg --ci -- --locked",
     "build:tauri:with_embed_python_git": "bun run unity:bundle && bun run blender:bundle-native && bun run compile-server:bundle && bun run ort:bundle && bun run python:bundle && bun run git:bundle && bun run github-cli:bundle && bun run renderdoc:bundle && bun run licenses:bundle && bun run view-runtime:export && bun run build",
     "build:tauri:without_embed_python_git": "bun run unity:bundle && bun run blender:bundle-native && bun run compile-server:bundle && bun run ort:bundle && bun run github-cli:bundle && bun run renderdoc:bundle && bun run licenses:bundle && bun run view-runtime:export && bun run build",
     "build:installers": "bun run scripts/build-release-installers.mjs --mode=development",

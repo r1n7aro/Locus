@@ -3,6 +3,7 @@
 // state and self-tests in "Diagnostics", which never mixes with the switches.
 import { computed } from "vue";
 import { t } from "../../i18n";
+import { detectShortcutPlatform } from "../../composables/keyboardShortcutCore";
 import { settingValue } from "../../composables/useSettingsStore";
 import { useServiceSwitches } from "../../composables/useServiceSwitches";
 import { useWorkspaceContextStore } from "../../stores/workspaceContext";
@@ -17,13 +18,15 @@ const enabled = computed(() => switches.value?.unity ?? false);
 const workspaceContext = useWorkspaceContextStore();
 const workspaceFocused = computed(() => workspaceContext.focusedWorkspaceRef !== null);
 
-const connectionKeys = [
-  "unity.externalEditor.autoSelect",
-  "unity.embed.enabled",
-  "unity.connection.nativeBridge",
-  "unity.connection.stateProbe",
-  "unity.connection.backgroundHook",
-] as const;
+const connectionKeys = detectShortcutPlatform() === "mac"
+  ? ["unity.externalEditor.autoSelect", "unity.connection.nativeBridge"] as const
+  : [
+      "unity.externalEditor.autoSelect",
+      "unity.embed.enabled",
+      "unity.connection.nativeBridge",
+      "unity.connection.stateProbe",
+      "unity.connection.backgroundHook",
+    ] as const;
 
 const lspToolKeys = [
   "codeSymbolSearch",

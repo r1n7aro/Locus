@@ -5,14 +5,14 @@ use tokio::sync::Mutex;
 
 use super::{get_native_pipe_name, native_bridge_enabled, PipeResponse};
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 #[path = "transport/requests.rs"]
 mod requests;
 
-// ── Windows: named-pipe transport ────────────────────────────────────
+// ── Native broker transport ────────────────────────────────────
 
-#[cfg(target_os = "windows")]
-mod windows_impl {
+#[cfg(any(windows, target_os = "macos"))]
+mod client {
     use super::requests::PendingRequests;
     use super::*;
     use serde::Serialize;
@@ -24,19 +24,22 @@ mod windows_impl {
         },
     };
     use tauri::AppHandle;
+    #[cfg(windows)]
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient as BrokerStream};
+    #[cfg(target_os = "macos")]
+    use tokio::net::UnixStream as BrokerStream;
     use tokio::{
         io::{AsyncBufReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf},
-        net::windows::named_pipe::{ClientOptions, NamedPipeClient},
         sync::oneshot,
     };
 
     /// Wire envelope shared with every native broker host.
-    pub(super) use locus_native_protocol::envelope::PipeEnvelope;
+    use locus_native_protocol::envelope::PipeEnvelope;
 
     struct UnityPipeConnection {
         project_key: String,
         pipe_name: String,
-        writer: Mutex<Option<WriteHalf<NamedPipeClient>>>,
+        writer: Mutex<Option<WriteHalf<BrokerStream>>>,
         pending: Mutex<PendingRequests>,
         reader_abort: Mutex<Option<tokio::task::AbortHandle>>,
     }
@@ -191,10 +194,22 @@ mod windows_impl {
         )
     }
 
+    #[cfg(target_os = "macos")]
+    async fn open_client_with_retry(
+        pipe_name: &str,
+        _max_retries: u32,
+    ) -> Result<BrokerStream, String> {
+        let path = locus_native_protocol::unix_socket::path(pipe_name).map_err(|e| e.to_string())?;
+        BrokerStream::connect(&path)
+            .await
+            .map_err(|e| format!("Failed to connect to Unity Editor ({}): {e}", path.display()))
+    }
+
+    #[cfg(windows)]
     async fn open_client_with_retry(
         pipe_name: &str,
         max_retries: u32,
-    ) -> Result<NamedPipeClient, String> {
+    ) -> Result<BrokerStream, String> {
         const ERROR_PIPE_BUSY: i32 = 231;
         let max_retries = max_retries.max(1);
 
@@ -351,7 +366,7 @@ mod windows_impl {
             .map(str::to_string)
     }
 
-    async fn reader_loop(conn: Arc<UnityPipeConnection>, reader: ReadHalf<NamedPipeClient>) {
+    async fn reader_loop(conn: Arc<UnityPipeConnection>, reader: ReadHalf<BrokerStream>) {
         let pipe_name = conn.pipe_name.clone();
         let mut reader = BufReader::new(reader);
         let mut line = String::new();
@@ -721,7 +736,7 @@ mod windows_impl {
     /// (possible partial frame) closes the connection.
     async fn send_with_writer(
         conn: &Arc<UnityPipeConnection>,
-        mut writer_guard: tokio::sync::MutexGuard<'_, Option<WriteHalf<NamedPipeClient>>>,
+        mut writer_guard: tokio::sync::MutexGuard<'_, Option<WriteHalf<BrokerStream>>>,
         msg_type: &str,
         message: &str,
         response_timeout: Duration,
@@ -978,7 +993,7 @@ mod windows_impl {
         disconnect_with_reason(project_path, "disconnected for recompile").await;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     mod tests {
         use super::*;
         use tokio::net::windows::named_pipe::ServerOptions;
@@ -1369,49 +1384,49 @@ mod windows_impl {
 
 // ── Public dispatch ──────────────────────────────────────────────────
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn set_event_app_handle(app_handle: tauri::AppHandle) {
-    windows_impl::set_event_app_handle(app_handle);
+    client::set_event_app_handle(app_handle);
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn set_event_app_handle(_app_handle: tauri::AppHandle) {}
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn set_service_event_scope(
     project_path: &str,
     scope: Option<crate::workspace_service::event::WorkspaceEventScope>,
 ) {
-    windows_impl::set_service_event_scope(project_path, scope);
+    client::set_service_event_scope(project_path, scope);
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn set_service_event_scope(
     _project_path: &str,
     _scope: Option<crate::workspace_service::event::WorkspaceEventScope>,
 ) {
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn emit_project_event<T: serde::Serialize + Clone>(
     project_path: &str,
     event_name: &str,
     payload: T,
 ) -> bool {
-    windows_impl::emit_project_event(project_path, event_name, payload)
+    client::emit_project_event(project_path, event_name, payload)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn emit_app_event<T: serde::Serialize + Clone>(event_name: &str, payload: T) -> bool {
-    windows_impl::emit_app_event(event_name, payload)
+    client::emit_app_event(event_name, payload)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn emit_app_event<T: serde::Serialize + Clone>(_event_name: &str, _payload: T) -> bool {
     false
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn emit_project_event<T: serde::Serialize + Clone>(
     _project_path: &str,
     _event_name: &str,
@@ -1420,42 +1435,42 @@ pub fn emit_project_event<T: serde::Serialize + Clone>(
     false
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn send_message(
     project_path: &str,
     msg_type: &str,
     message: &str,
 ) -> Result<PipeResponse, String> {
-    windows_impl::send_message(project_path, msg_type, message).await
+    client::send_message(project_path, msg_type, message).await
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn send_message_with_timeout(
     project_path: &str,
     msg_type: &str,
     message: &str,
     timeout: Duration,
 ) -> Result<PipeResponse, String> {
-    windows_impl::send_message_with_timeout(project_path, msg_type, message, timeout).await
+    client::send_message_with_timeout(project_path, msg_type, message, timeout).await
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn send_message_without_timeout(
     project_path: &str,
     msg_type: &str,
     message: &str,
 ) -> Result<PipeResponse, String> {
-    windows_impl::send_message_without_timeout(project_path, msg_type, message).await
+    client::send_message_without_timeout(project_path, msg_type, message).await
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn send_message_without_timeout_with_acceptance(
     project_path: &str,
     msg_type: &str,
     message: &str,
     acceptance_tx: tokio::sync::oneshot::Sender<()>,
 ) -> Result<PipeResponse, String> {
-    windows_impl::send_message_without_timeout_with_acceptance(
+    client::send_message_without_timeout_with_acceptance(
         project_path,
         msg_type,
         message,
@@ -1464,77 +1479,77 @@ pub async fn send_message_without_timeout_with_acceptance(
     .await
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn send_message_if_writer_free(
     project_path: &str,
     msg_type: &str,
     message: &str,
     response_timeout: Duration,
 ) -> Result<Option<PipeResponse>, String> {
-    windows_impl::send_message_if_writer_free(project_path, msg_type, message, response_timeout)
+    client::send_message_if_writer_free(project_path, msg_type, message, response_timeout)
         .await
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn send_message_if_writer_free(
     _project_path: &str,
     _msg_type: &str,
     _message: &str,
     _response_timeout: Duration,
 ) -> Result<Option<PipeResponse>, String> {
-    Err("Unity bridge is only supported on Windows (named pipes)".to_string())
+    Err("Unity bridge requires Windows or macOS".to_string())
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn send_message(
     _project_path: &str,
     _msg_type: &str,
     _message: &str,
 ) -> Result<PipeResponse, String> {
-    Err("Unity bridge is only supported on Windows (named pipes)".to_string())
+    Err("Unity bridge requires Windows or macOS".to_string())
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn send_message_with_timeout(
     _project_path: &str,
     _msg_type: &str,
     _message: &str,
     _timeout: Duration,
 ) -> Result<PipeResponse, String> {
-    Err("Unity bridge is only supported on Windows (named pipes)".to_string())
+    Err("Unity bridge requires Windows or macOS".to_string())
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn send_message_without_timeout(
     _project_path: &str,
     _msg_type: &str,
     _message: &str,
 ) -> Result<PipeResponse, String> {
-    Err("Unity bridge is only supported on Windows (named pipes)".to_string())
+    Err("Unity bridge requires Windows or macOS".to_string())
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn send_message_without_timeout_with_acceptance(
     _project_path: &str,
     _msg_type: &str,
     _message: &str,
     _acceptance_tx: tokio::sync::oneshot::Sender<()>,
 ) -> Result<PipeResponse, String> {
-    Err("Unity bridge is only supported on Windows (named pipes)".to_string())
+    Err("Unity bridge requires Windows or macOS".to_string())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn disconnect(project_path: &str) {
-    windows_impl::disconnect(project_path).await;
+    client::disconnect(project_path).await;
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn disconnect_with_reason(project_path: &str, reason: &str) {
-    windows_impl::disconnect_with_reason(project_path, reason).await;
+    client::disconnect_with_reason(project_path, reason).await;
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn disconnect(_project_path: &str) {}
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn disconnect_with_reason(_project_path: &str, _reason: &str) {}

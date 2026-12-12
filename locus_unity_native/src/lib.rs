@@ -1,7 +1,7 @@
 //! `locus_unity_native` — the in-process Unity Editor broker DLL.
 //!
-//! Locus talks to the Unity Editor over a Windows named pipe served from this
-//! DLL, which Unity loads via P/Invoke and keeps loaded across domain reloads.
+//! Locus talks to the Unity Editor over a Windows named pipe or macOS Unix
+//! socket. Unity keeps this native library loaded across domain reloads.
 //! The generic broker (pipe server, request queue, lifecycle, heartbeat,
 //! execution registers, state plane, main-thread stack capture) lives in the
 //! shared `locus-native-broker` crate; this crate configures it for Unity and
@@ -20,7 +20,9 @@
 
 use std::os::raw::c_int;
 
-use locus_native_broker::ffi::{slice_from_raw, string_from_raw};
+#[cfg(windows)]
+use locus_native_broker::ffi::slice_from_raw;
+use locus_native_broker::ffi::string_from_raw;
 use locus_native_broker::host::{ExecutionCommands, HostConfig};
 use locus_native_broker::protocol::{capabilities, errors, host_kind, names};
 

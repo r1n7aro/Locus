@@ -17,5 +17,5 @@ locus-native-protocol = { path = "../locus-native-protocol" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, unix))'.dependencies]
 tokio = { version = "1.53.1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }

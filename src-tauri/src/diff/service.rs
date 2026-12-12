@@ -288,7 +288,7 @@ pub(crate) async fn build_file_diff_payload(
                         let mime = super::content::mime_for_ext(&file_path);
                         let blob_id = binary_cache.insert(ob, mime.clone());
                         before = Some(BinaryAssetRef {
-                            url: format!("http://locus-binary.localhost/blob/{}", blob_id),
+                            url: crate::binary_cache::blob_url(&blob_id),
                             mime_type: Some(mime),
                             byte_size: size,
                         });
@@ -300,7 +300,7 @@ pub(crate) async fn build_file_diff_payload(
                         let mime = super::content::mime_for_ext(&file_path);
                         let blob_id = binary_cache.insert(nb, mime.clone());
                         after = Some(BinaryAssetRef {
-                            url: format!("http://locus-binary.localhost/blob/{}", blob_id),
+                            url: crate::binary_cache::blob_url(&blob_id),
                             mime_type: Some(mime),
                             byte_size: size,
                         });

@@ -125,6 +125,8 @@ const APP_CLOSE_REQUESTED_EVENT: &str = "locus-app-close-requested";
 const MAIN_TRAY_ID: &str = "locus-main-tray";
 const TRAY_MENU_SHOW_ID: &str = "locus-tray-show";
 const TRAY_MENU_EXIT_ID: &str = "locus-tray-exit";
+#[cfg(target_os = "macos")]
+const MACOS_QUIT_ID: &str = "locus-macos-quit";
 
 fn legacy_active_session_candidates(data_dir: &std::path::Path) -> Vec<String> {
     let path = data_dir.join("active_session_selection.json");
@@ -320,6 +322,32 @@ fn install_main_tray(app: &mut tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItemBuilder, SubmenuBuilder};
+
+    // AppKit's predefined Quit terminates immediately, bypassing our window
+    // state flush and child-process shutdown. Keep Tauri's other native menus.
+    let menu = Menu::default(app)?;
+    let quit = MenuItemBuilder::with_id(MACOS_QUIT_ID, "Quit Locus")
+        .accelerator("Cmd+Q")
+        .build(app)?;
+    let application = SubmenuBuilder::new(app, "Locus")
+        .about(None)
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .item(&quit)
+        .build()?;
+    menu.remove_at(0)?;
+    menu.prepend(&application)?;
+    Ok(menu)
+}
+
 #[derive(Clone)]
 pub struct AppAgentDir(pub Arc<Option<std::path::PathBuf>>);
 
@@ -487,9 +515,15 @@ pub fn run() {
     let runtime_workspace_for_setup = runtime_launch_options.workspace_dir.clone();
     let skip_onboarding_for_setup = runtime_launch_options.skip_onboarding;
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(macos_menu).on_menu_event(|app, event| {
+        if event.id().as_ref() == MACOS_QUIT_ID {
+            commands::exit_app(app);
+        }
+    });
+    builder
         .on_page_load(move |webview, payload| {
-            let page_finished = matches!(payload.event(), PageLoadEvent::Finished);
             if matches!(payload.event(), PageLoadEvent::Started) {
                 // A reloaded page cannot close the previews it opened.
                 latex_preview::manager::release_webview(webview.label());
@@ -514,7 +548,7 @@ pub fn run() {
                 startup_for_page_load.elapsed_ms()
             );
             #[cfg(target_os = "windows")]
-            if page_finished {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
                 if let Err(error) = windows_resize_sync::sync_after_page_load(webview) {
                     eprintln!("[Locus] warning: failed to sync WebView2 after page load: {error}");
                 }
@@ -689,8 +723,14 @@ pub fn run() {
             // restarts and can panic the desktop event loop while a driver is
             // intentionally killing/relaunching Unity, so keep embed disabled
             // for this isolated test runtime.
-            if cli_driver_for_setup.is_some() {
+            if cli_driver_for_setup.is_some() || cfg!(target_os = "macos") {
                 loaded_config.disable_unity_embed_for_process();
+            }
+            // The desktop bridge works over a Unix socket. These optional
+            // Windows integrations require process hooks or shared memory.
+            #[cfg(target_os = "macos")]
+            for key in [settings::UNITY_CONNECTION_BACKGROUND_HOOK, settings::UNITY_CONNECTION_STATE_PROBE] {
+                loaded_config.settings().set_runtime_override(key, false);
             }
             loaded_config.share_debug_flag(debug_flag_for_setup.clone());
             let config = Arc::new(loaded_config);
@@ -1004,6 +1044,10 @@ pub fn run() {
                 std::path::PathBuf::from("agent"),    // dev: cwd/agent
             ]);
             app_agent_dir_candidates.push(data_dir.join("agent"));
+            #[cfg(target_os = "macos")]
+            if let Some(resources) = process_util::macos_resource_dir() {
+                app_agent_dir_candidates.push(resources.join("agent"));
+            }
             if let Ok(exe) = std::env::current_exe() {
                 if let Some(exe_dir) = exe.parent() {
                     app_agent_dir_candidates.push(exe_dir.join("agent"));
@@ -1254,6 +1298,10 @@ pub fn run() {
                         handle,
                         default_window_config,
                     )?;
+                    #[cfg(target_os = "macos")]
+                    if let Some(id) = runtime_paths::macos_webview_store_id() {
+                        builder = builder.data_store_identifier(id);
+                    }
                     let app_handle_for_shared_workbench = handle.clone();
                     builder = builder.on_new_window(move |url, features| {
                         shared_workbench_window::handle_new_window(
@@ -2141,9 +2189,11 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                crate::llm::claude_code_cli::tui::close_all();
-            }
+        .run(|_app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { has_visible_windows: false, .. }
+                if !commands::app_exit_started() => reveal_application_windows(_app),
+            tauri::RunEvent::Exit => crate::llm::claude_code_cli::tui::close_all(),
+            _ => {}
         });
 }
