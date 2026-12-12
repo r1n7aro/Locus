@@ -1100,6 +1100,10 @@ pub(crate) fn app_skill_package_dirs() -> Vec<PathBuf> {
             let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
             candidates.push(manifest_dir.join("..").join("skills"));
         }
+        #[cfg(target_os = "macos")]
+        if let Some(resources) = crate::process_util::macos_resource_dir() {
+            candidates.push(resources.join("skills"));
+        }
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
                 candidates.push(exe_dir.join("skills"));

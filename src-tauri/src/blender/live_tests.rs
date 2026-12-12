@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! set LOCUS_BLENDER_EXE=E:/blender/blender.exe
+//! # macOS: export LOCUS_BLENDER_EXE=/Applications/Blender.app/Contents/MacOS/Blender
 //! cargo test --lib blender::live_tests -- --ignored --nocapture --test-threads=1
 //! ```
 //!
@@ -130,8 +131,15 @@ fn background_instance_round_trip() {
         let started = Instant::now();
         instance.request("ping", "", Duration::from_secs(2)).await.expect("ping while busy");
         note!("ping while busy {} ms", started.elapsed().as_millis());
+        #[cfg(windows)]
         let snapshot = hub::read_state_plane(&instance.key).expect("state plane");
-        note!("state plane: {snapshot}");
+        #[cfg(not(windows))]
+        let snapshot: Value = {
+            let reply = instance.request("broker_status", "", Duration::from_secs(2)).await.expect("broker status");
+            serde_json::from_str(reply.message.as_deref().unwrap()).unwrap()
+        };
+        assert_eq!(snapshot["hostKind"], "blender");
+        note!("broker status: {snapshot}");
         match sleeper.await.unwrap() {
             ExecOutcome::Unknown(message) => note!("timed out as expected: {message}"),
             other => panic!("expected an uncertain timeout, got {other:?}"),
@@ -150,14 +158,18 @@ fn background_instance_round_trip() {
         match outcome {
             ExecOutcome::Unknown(message) => {
                 note!("stalled timeout: {message}");
+                #[cfg(windows)]
                 assert!(message.contains("native frames"), "{message}");
             }
             other => panic!("expected an uncertain timeout, got {other:?}"),
         }
-        let started = Instant::now();
-        let stack = instance.main_thread_stack(12).await.expect("stack");
-        note!("idle stack ({} ms): {}", started.elapsed().as_millis(), stack.join(" | "));
-        assert!(!stack.is_empty());
+        #[cfg(windows)]
+        {
+            let started = Instant::now();
+            let stack = instance.main_thread_stack(12).await.expect("stack");
+            note!("idle stack ({} ms): {}", started.elapsed().as_millis(), stack.join(" | "));
+            assert!(!stack.is_empty());
+        }
 
         // Shutdown through the pool.
         let pid = registration.pid;

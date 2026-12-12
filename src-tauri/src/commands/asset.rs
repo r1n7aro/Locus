@@ -2381,7 +2381,7 @@ fn try_build_binary_rendered_payload(
     let cache_insert_ms = cache_insert_start.elapsed().as_millis() as u64;
 
     let asset_ref = BinaryAssetRef {
-        url: format!("http://locus-binary.localhost/blob/{}", blob_id),
+        url: crate::binary_cache::blob_url(&blob_id),
         mime_type: Some(mime),
         byte_size: size,
     };

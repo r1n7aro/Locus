@@ -889,7 +889,7 @@ fn build_file_preview(
                 mime_type,
                 text: None,
                 content_hash: None,
-                blob_url: Some(format!("{}{blob_id}", locus_remote_protocol::BLOB_URL_PREFIX)),
+                blob_url: Some(crate::binary_cache::blob_url(&blob_id)),
                 total_lines: None,
                 truncated: false,
                 editable: false,
@@ -1179,7 +1179,7 @@ pub async fn release_preview_blob(
     binary_cache: State<'_, Arc<BinaryCache>>,
 ) -> Result<bool, AppError> {
     Ok(blob_url
-        .strip_prefix(locus_remote_protocol::BLOB_URL_PREFIX)
+        .strip_prefix(crate::binary_cache::BLOB_URL_PREFIX)
         .is_some_and(|id| binary_cache.release(id)))
 }
 

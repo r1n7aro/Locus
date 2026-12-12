@@ -2,6 +2,9 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- The macOS app launches the portable DLL via dotnet. Avoid shipping
+         a build-machine-specific Mach-O executable in Contents/Resources. -->
+    <UseAppHost Condition="$([MSBuild]::IsOSPlatform('OSX'))">false</UseAppHost>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>LocusCompileServer</AssemblyName>
     <RootNamespace>Locus.CompileServer</RootNamespace>

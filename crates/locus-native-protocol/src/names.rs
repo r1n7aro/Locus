@@ -22,8 +22,11 @@ pub fn normalize_project_path(project_path: &str) -> String {
 
 /// First 16 bytes of SHA-256 over the normalized project path, as hex.
 pub fn project_key(project_path: &str) -> String {
-    let normalized = normalize_project_path(project_path);
-    let digest = Sha256::digest(normalized.as_bytes());
+    digest_key(&normalize_project_path(project_path))
+}
+
+pub(crate) fn digest_key(value: &str) -> String {
+    let digest = Sha256::digest(value.as_bytes());
     let mut out = String::with_capacity(32);
     for byte in digest.iter().take(16) {
         use std::fmt::Write;

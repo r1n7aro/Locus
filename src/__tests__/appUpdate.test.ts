@@ -145,6 +145,30 @@ describe("resolveAppUpdateInfo", () => {
     expect(legacy?.downloadLabel).toBe("Windows x64");
   });
 
+  it("offers a macOS update only for a compatible native architecture", () => {
+    const forMac = (target: AppUpdateManifest, arch: string) => resolveAppUpdateInfo(
+      target, "0.1.0", "en", undefined, "remote", "stable", { platform: "macos", arch },
+    );
+    expect(forMac(manifest, "aarch64")).toBeNull();
+    const macInstaller = {
+      ...manifest.installers![1],
+      id: "macos-arm64",
+      label: "Apple silicon",
+      url: "https://github.com/r1n7aro/Locus/releases/download/v0.2.0-mac/Locus.dmg",
+      platform: "macos",
+      arch: "arm64",
+    };
+    const mixed = { ...manifest, installers: [...manifest.installers!, macInstaller] };
+    expect(forMac(mixed, "x86_64")).toBeNull();
+    expect(forMac(mixed, "aarch64")?.downloadUrl).toBe(macInstaller.url);
+    expect(forMac(mixed, "aarch64")?.releaseUrl).toContain("/releases/tag/v0.2.0-mac");
+    expect(resolveAppUpdateInfo(mixed, "0.1.0", "en")?.installer?.id).toBe("windows-x64");
+    macInstaller.arch = "x64";
+    expect(forMac(mixed, "x86_64")?.downloadUrl).toBe(macInstaller.url);
+    macInstaller.arch = "universal";
+    expect(forMac(mixed, "aarch64")?.downloadUrl).toBe(macInstaller.url);
+  });
+
   it("returns the requested locale when it exists", () => {
     const info = resolveAppUpdateInfo(manifest, "0.1.0", "en");
 

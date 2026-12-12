@@ -31,17 +31,21 @@ pub const COMPILE_RESULT_V1: &str = "broker_compile_result_v1";
 /// Capabilities every host broker reports.
 pub const COMMON: &[&str] = &[
     BROKER_V1,
+    #[cfg(windows)]
     STATE_MMF_V1,
     QUEUE_LIMITS_V1,
     REQUEST_ACCEPTED_V1,
     MAIN_THREAD_LIVENESS_V1,
+    #[cfg(windows)]
     MAIN_THREAD_STACK_V1,
     EXECUTION_CANCEL_V1,
+    #[cfg(windows)]
     STACK_NAME_CACHE_V1,
     EXECUTION_PROGRESS_V1,
     MULTI_CLIENT_V1,
     HOST_KIND_V1,
     WAIT_REQUEST_V1,
+    #[cfg(windows)]
     PIPE_SECURITY_V1,
     REQUEST_STATE_V1,
 ];

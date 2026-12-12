@@ -2,7 +2,7 @@ import { walkHtmlText } from "./markdownInject";
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|bmp|webp|svg)(?:[?#][^\s<>"']*)?$/i;
 const WEB_IMAGE_SOURCE_RE = /^(?:https?:)?\/\//i;
-const DIRECT_IMAGE_SOURCE_RE = /^(?:https?:)?\/\/|^data:image\/|^blob:|^http:\/\/locus-binary\.localhost\//i;
+const DIRECT_IMAGE_SOURCE_RE = /^(?:https?:)?\/\/|^data:image\/|^blob:|^locus-binary:\/\/localhost\/blob\/[0-9a-f-]{36}$/i;
 const LOCAL_IMAGE_SOURCE_RE = /^(?:[A-Za-z]:[\\/]|\\\\|file:\/\/|\/(?!\/)|(?:Assets|Packages|ProjectSettings|src|src-tauri|docs|public)\/)/i;
 
 function escapeAttr(source: string): string {

@@ -171,7 +171,7 @@ fn media_and_models_hand_their_bytes_to_the_binary_cache_not_the_reply() {
         let blob_id = preview
             .blob_url
             .as_deref()
-            .and_then(|url| url.strip_prefix(locus_remote_protocol::BLOB_URL_PREFIX))
+            .and_then(|url| url.strip_prefix(crate::binary_cache::BLOB_URL_PREFIX))
             .expect("blob url");
         assert_eq!(cache.get(blob_id), Some((bytes, mime.to_string())), "{name}");
     }

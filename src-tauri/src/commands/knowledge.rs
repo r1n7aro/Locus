@@ -544,6 +544,10 @@ pub fn resolve_app_knowledge_dir(data_dir: &std::path::Path) -> Option<std::path
     }
     // Prod: app_data_dir or exe_dir
     candidates.push(data_dir.join("knowledge"));
+    #[cfg(target_os = "macos")]
+    if let Some(resources) = crate::process_util::macos_resource_dir() {
+        candidates.push(resources.join("knowledge"));
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
             candidates.push(exe_dir.join("knowledge"));
@@ -4018,7 +4022,7 @@ pub async fn resolve_markdown_image(
     let display_path = canonical.to_string_lossy().replace('\\', "/");
 
     Ok(MarkdownImagePreview {
-        url: format!("http://locus-binary.localhost/blob/{}", blob_id),
+        url: crate::binary_cache::blob_url(&blob_id),
         mime_type: mime.to_string(),
         byte_size,
         display_path,

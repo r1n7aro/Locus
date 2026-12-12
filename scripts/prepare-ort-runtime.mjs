@@ -42,12 +42,15 @@ const runtimeOutputFiles = [
 const ortRuntimeFiles = runtimeOutputFiles.slice(0, 2).map(({ name }) => name);
 
 main().catch((error) => {
-  console.error(`[locus] Failed to prepare ONNX Runtime DLLs: ${error.stack ?? error.message ?? error}`);
+  console.error(`[locus] Failed to prepare ONNX Runtime: ${error.stack ?? error.message ?? error}`);
   process.exit(1);
 });
 
 async function main() {
   ensureDirectory(cacheDir);
+  if (process.platform === "darwin") {
+    return prepareMacRuntime(process.env.TAURI_ENV_ARCH || process.arch);
+  }
   if (await preparedOutputMatches()) {
     console.log(`[locus] ONNX Runtime DLLs already ready: ${path.relative(repoRoot, outputDir)}`);
     return;
@@ -92,6 +95,48 @@ async function main() {
     throw new Error(`Prepared ONNX Runtime DLLs failed integrity validation: ${outputDir}`);
   }
   console.log(`[locus] ONNX Runtime DLLs ready: ${path.relative(repoRoot, outputDir)}`);
+}
+
+async function prepareMacRuntime(targetArch) {
+  const arch = { aarch64: "arm64", arm64: "arm64", x64: "x86_64", x86_64: "x86_64" }[targetArch];
+  const integrity = {
+    arm64: {
+      bytes: 9_962_096,
+      sha512: "LiR6a7Usbq4nxCgT7M214qzYFIUrv2tk60J1baOJ0onXPBOEi2WyQYHFSqw2jfKRT3f2x7YuxChxFchVE+zNQw==",
+      dylibSha256: "d3859aecdb70ea099f5b5f4185fe16f0527c6680b18731e6e96fc971ec767cca",
+    },
+    x86_64: {
+      bytes: 11_621_905,
+      sha512: "uh0eI7YeNDz9YWRCEJg+BVLLRD2Pf2tE0iezFEQ9ERjefvdKVPnMt0VAmSYzK2p0XUe3X1OY2PviqnFdOY+9yg==",
+      dylibSha256: "091d265e49da84ac8eafd6ff76b67688555192a272d784a252d550a858797d6f",
+    },
+  }[arch];
+  if (!integrity) throw new Error(`Unsupported macOS ONNX Runtime architecture: ${targetArch}`);
+
+  const id = `onnxruntime-osx-${arch}-${ortPackageVersion}`;
+  const url = `https://github.com/microsoft/onnxruntime/releases/download/v${ortPackageVersion}/${id}.tgz`;
+  const extractDir = path.join(cacheDir, id);
+  const dir = path.join(repoRoot, "src-tauri", "gen", "ort-runtime", "macos");
+  const name = "libonnxruntime.dylib";
+  const destination = path.join(dir, name);
+  if (fs.existsSync(destination) && (await hashFile(destination, "sha256", "hex")) === integrity.dylibSha256) {
+    return;
+  }
+
+  await preparePackage({ ...integrity, url, packagePath: path.join(cacheDir, `${id}.tgz`), extractDir });
+  // Copy the real library so the bundle never depends on the archive's symlink.
+  const source = path.join(extractDir, id, "lib", `libonnxruntime.${ortPackageVersion}.dylib`);
+  if ((await hashFile(source, "sha256", "hex")) !== integrity.dylibSha256) {
+    throw new Error(`ONNX Runtime library failed integrity validation: ${source}`);
+  }
+  resetDirectory(dir);
+  fs.copyFileSync(source, destination);
+  writeJson(path.join(dir, "manifest.json"), {
+    runtimeId: `osx-${arch}`,
+    packages: [{ id: "onnxruntime", version: ortPackageVersion, source: url }],
+    files: [name],
+  });
+  console.log(`[locus] ONNX Runtime ready: ${path.relative(repoRoot, destination)} (${arch})`);
 }
 
 async function preparedOutputMatches() {
@@ -174,6 +219,7 @@ async function ensureDownloaded(pkg) {
       fs.rmSync(tempTarget, { force: true });
       fs.renameSync(fallbackTarget, tempTarget);
     } catch (httpsError) {
+      if (process.platform !== "win32") throw httpsError;
       console.warn(
         `[locus] Direct HTTPS download failed, retrying with PowerShell: ${errorMessage(httpsError)}`,
       );
@@ -225,6 +271,7 @@ function ensureExtracted(source, target) {
 
   resetDirectory(target);
   if (!extractWithTar(source, target)) {
+    if (process.platform !== "win32") throw new Error(`Failed to extract ${source}`);
     extractWithPowerShell(source, target);
   }
 

@@ -1,16 +1,19 @@
-use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::webview::{NewWindowFeatures, NewWindowResponse};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
+#[cfg(target_os = "windows")]
+use tauri::Emitter;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
 const SHARED_WORKBENCH_WINDOW_FRAGMENT_PREFIX: &str = "locus-shared-workbench-";
 const SHARED_WORKBENCH_WINDOW_LABEL_PREFIX: &str = "workbench-";
+#[cfg(target_os = "windows")]
 pub const SHARED_WORKBENCH_DRAG_POINT_EVENT: &str = "shared-workbench:drag-point";
 
-#[derive(Clone, Serialize)]
+#[cfg(target_os = "windows")]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SharedWorkbenchDragPoint {
     x: i32,
@@ -201,7 +204,7 @@ pub async fn prepare_shared_workbench_window(
     app: AppHandle,
     window: tauri::WebviewWindow,
     label: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let url: tauri::Url = format!("about:blank#{SHARED_WORKBENCH_WINDOW_FRAGMENT_PREFIX}{label}")
         .parse()
         .map_err(|e: url::ParseError| e.to_string())?;
@@ -213,19 +216,21 @@ pub async fn prepare_shared_workbench_window(
     if app.get_webview_window(&label).is_some() {
         return Err("Workbench window already exists".into());
     }
-    // Building inside NewWindowRequested can reenter another WebView creation
-    // while Wry holds its WebContext mutex. Prepare from an async command and
-    // let the synchronous callback only hand over this already-created window.
-    let prepared = base_window_builder(&app, &label)?
-        .build()
-        .map_err(|e| e.to_string())?;
-    with_floating_windows(|windows| windows.register(&label, window.label()));
+    // WebView2 can deadlock on nested creation while Wry holds its WebContext
+    // mutex. WebKit requires the configuration from the window.open callback,
+    // so only reserve the label on macOS.
+    #[cfg(not(target_os = "macos"))]
+    {
+        base_window_builder(&app, &label)?
+            .build()
+            .map_err(|e| e.to_string())?;
+        with_floating_windows(|windows| windows.register(&label, window.label()));
+    }
     prepared_windows()
         .lock()
         .unwrap()
         .insert(label, window.label().into());
-    let _ = prepared;
-    Ok(())
+    Ok(!cfg!(target_os = "macos"))
 }
 
 /// Floating windows render the Vue tree of the application window that opened
@@ -374,7 +379,7 @@ pub fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
     with_floating_windows(|windows| windows.forget(window.label()));
     if let Ok(mut prepared) = prepared_windows().lock() {
-        prepared.remove(window.label());
+        prepared.retain(|label, owner| label != window.label() && owner != window.label());
     }
 }
 
@@ -392,6 +397,26 @@ pub fn handle_new_window(
     if reserved_owner.as_deref() != Some(owner_label) {
         return NewWindowResponse::Deny;
     }
+    #[cfg(target_os = "macos")]
+    {
+        let result = base_window_builder(app_handle, &label).and_then(|builder| {
+            builder
+                .window_features(_features)
+                .build()
+                .map_err(|error| error.to_string())
+        });
+        match result {
+            Ok(window) => {
+                with_floating_windows(|windows| windows.register(&label, owner_label));
+                NewWindowResponse::Create { window }
+            }
+            Err(error) => {
+                eprintln!("[Locus] failed to open shared workbench: {error}");
+                NewWindowResponse::Deny
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
     match app_handle.get_webview_window(&label) {
         Some(window) => NewWindowResponse::Create { window },
         None => NewWindowResponse::Deny,

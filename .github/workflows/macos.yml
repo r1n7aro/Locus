@@ -1,0 +1,78 @@
+name: macOS desktop
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
+  push:
+    tags: ["macos-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      CARGO_INCREMENTAL: "0"
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Install build dependencies
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          bun install --frozen-lockfile
+      - name: Test native editor bridges
+        run: |
+          for crate in crates/locus-native-protocol crates/locus-native-broker locus_unity_native locus_blender_native; do
+            cargo test --locked --manifest-path "$crate/Cargo.toml"
+          done
+      - run: bun run build:macos
+      - name: Mount and test the actual DMG
+        run: bash scripts/check-macos-bundle.sh src-tauri/target/release/bundle/dmg/*.dmg "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Locus-macOS-${{ matrix.arch }}
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/macos-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Locus-macOS-*
+          merge-multiple: true
+      - name: Publish the macOS preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum *.dmg > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" *.dmg SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "Locus for macOS — $GITHUB_REF_NAME" \
+            --notes "macOS 14+ desktop preview for Apple Silicon and Intel. Drag Locus into Applications. Ad-hoc signed, without Apple notarization. Use system Git and Python 3. Windows-specific Unity embedding, GPU previews and RenderDoc are unavailable."

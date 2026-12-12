@@ -1,6 +1,6 @@
 """Registration files Locus watches to discover running Blender instances.
 
-`%LOCALAPPDATA%/Locus/blender/instances/<pid>-<process start ms>.json`. The
+`Locus/blender/instances/<pid>-<process start ms>.json` under local app data. The
 start time lets Locus reject a file whose PID was reused by another process.
 Writes are atomic (temp file + replace) so a reader never sees half a file.
 """
@@ -8,12 +8,17 @@ Writes are atomic (temp file + replace) so a reader never sees half a file.
 import ctypes
 import json
 import os
+import struct
+import sys
 import tempfile
 import time
 
 
 def locus_data_dir():
-    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    if sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support")
+    else:
+        base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
     return os.path.join(base, "Locus", "blender")
 
 
@@ -41,6 +46,18 @@ class _Filetime(ctypes.Structure):
 def process_start_ms():
     """Creation time of this process (unix ms), 0 when unknown."""
     try:
+        if sys.platform == "darwin":
+            # Darwin's proc_bsdinfo ends with pbi_start_tvsec/tvusec. Match
+            # process_util::macos_process_started_ms, including truncation.
+            bsd_info = struct.Struct("=12I16s32s6IQQ")
+            data = ctypes.create_string_buffer(bsd_info.size)
+            proc_pidinfo = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
+            proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+            proc_pid_tbsdinfo = 3
+            if proc_pidinfo(os.getpid(), proc_pid_tbsdinfo, 0, data, bsd_info.size) != bsd_info.size:
+                return 0
+            seconds, micros = bsd_info.unpack(data.raw)[-2:]
+            return seconds * 1000 + micros // 1000
         kernel32 = ctypes.windll.kernel32
         creation, exit_, kernel, user = _Filetime(), _Filetime(), _Filetime(), _Filetime()
         handle = kernel32.GetCurrentProcess()

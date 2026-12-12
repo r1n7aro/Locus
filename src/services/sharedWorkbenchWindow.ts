@@ -213,20 +213,15 @@ async function openBlankSharedWindow(
   geometry: { x: number; y: number; width: number; height: number },
 ): Promise<PreparedSharedWorkbenchWindow> {
   const openedAt = Date.now();
-  await invoke("prepare_shared_workbench_window", { label });
-  const preparedHandle = await waitForTauriWindow(label).catch(async error => {
-    const abandoned = await WebviewWindow.getByLabel(label).catch(() => null);
-    await abandoned?.destroy().catch(() => undefined);
-    throw error;
-  });
-  const browserWindow = window.open(sharedWindowUrl(label), "", featureString(geometry));
-  if (!browserWindow) {
-    const abandoned = await WebviewWindow.getByLabel(label).catch(() => null);
-    await abandoned?.destroy().catch(() => undefined);
-    throw new Error("Chromium rejected the shared Workbench window request.");
-  }
+  const prebuilt = await invoke<boolean>("prepare_shared_workbench_window", { label });
+  let browserWindow: Window | null = null;
   try {
-    const appWindow = preparedHandle;
+    // WebKit creates the native window with the configuration provided by
+    // window.open. WebView2 requires that the window already exists.
+    const preparedHandle = prebuilt ? await waitForTauriWindow(label) : null;
+    browserWindow = window.open(sharedWindowUrl(label), "", featureString(geometry));
+    if (!browserWindow) throw new Error("The webview rejected the shared Workbench window request.");
+    const appWindow = preparedHandle ?? await waitForTauriWindow(label);
     const { container, dispose } = synchronizeDocument(browserWindow, label);
     recordWorkbenchWindowMetric("shared-window-proxy-ready", {
       startedAt: openedAt,
@@ -241,8 +236,9 @@ async function openBlankSharedWindow(
       disposeDocumentSync: dispose,
     };
   } catch (error) {
-    browserWindow.close();
-    await preparedHandle.destroy().catch(() => undefined);
+    browserWindow?.close();
+    const abandoned = await WebviewWindow.getByLabel(label).catch(() => null);
+    await abandoned?.destroy().catch(() => undefined);
     throw error;
   }
 }

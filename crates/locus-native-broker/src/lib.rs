@@ -1,7 +1,7 @@
 //! Host-agnostic in-process native broker.
 //!
-//! Locus talks to editor processes (Unity, Blender) over a Windows named pipe
-//! served from inside the host process. The managed layer of the host (Unity
+//! Locus talks to editor processes (Unity, Blender) over Windows named pipes
+//! or Unix sockets served inside the host process. The managed layer of the host (Unity
 //! C#, Blender Python) does all host-API work on its main thread; this broker
 //! owns the long-lived communication substrate on its own thread:
 //!
@@ -28,20 +28,20 @@ pub mod hang_stack_types;
 pub mod heartbeat;
 pub mod host;
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub mod broker;
 #[cfg(windows)]
 pub mod hang_stack;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 mod outbox;
 #[cfg(windows)]
 mod pipe_security;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 mod server;
 #[cfg(windows)]
 mod state_plane;
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, unix)))]
 mod tests;
 
 /// Normalize a pipe name to the full `\\.\pipe\…` path.

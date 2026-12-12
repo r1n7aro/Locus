@@ -55,9 +55,9 @@ export default defineConfig(async () => ({
   build: {
     outDir: internalClient ? "dist-internal" : "dist",
     emptyOutDir: true,
-    // Locus ships exclusively on WebView2 (Chromium); top-level await in
-    // src/i18n.ts (async locale catalogs) needs a post-es2020 target.
-    target: "chrome105",
+    // WebView2 and the WKWebView shipped with macOS Sonoma both support
+    // the top-level await in src/i18n.ts.
+    target: ["chrome105", "safari17"],
     chunkSizeWarningLimit: 800, // three.js chunk ~725KB, already lazy-loaded
     rollupOptions: {
       input: {

@@ -3,6 +3,17 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+// WebView2 maps custom protocols to HTTP origins. WKWebView registers the
+// scheme directly. Mobile responses retain the URL from the wire protocol.
+#[cfg(target_os = "macos")]
+pub(crate) const BLOB_URL_PREFIX: &str = "locus-binary://localhost/blob/";
+#[cfg(not(target_os = "macos"))]
+pub(crate) use locus_remote_protocol::BLOB_URL_PREFIX;
+
+pub(crate) fn blob_url(id: &str) -> String {
+    format!("{BLOB_URL_PREFIX}{id}")
+}
+
 struct BinaryCacheEntry {
     bytes: Vec<u8>,
     mime: String,

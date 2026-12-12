@@ -109,6 +109,8 @@ pub struct AppUpdateManifestFetchResult {
     pub manifest: AppUpdateManifest,
     pub source_kind: AppUpdateSourceKind,
     pub source_base_url: String,
+    pub platform: String,
+    pub arch: String,
 }
 
 #[derive(Debug, Clone)]
@@ -244,6 +246,8 @@ pub async fn fetch_app_update_manifest(
                     manifest,
                     source_kind: source.kind,
                     source_base_url: source.base_url,
+                    platform: std::env::consts::OS.to_string(),
+                    arch: std::env::consts::ARCH.to_string(),
                 });
             }
             Err(error) => {

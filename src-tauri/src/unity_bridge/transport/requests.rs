@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
-use super::windows_impl::PipeEnvelope;
+use locus_native_protocol::envelope::PipeEnvelope;
 
 const RECENT_REQUEST_LIMIT: usize = 1_024;
 

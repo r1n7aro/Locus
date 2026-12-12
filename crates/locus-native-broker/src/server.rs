@@ -1,4 +1,4 @@
-//! Named-pipe server on the broker's own tokio thread. Every connection gets
+//! Broker server on the broker's own tokio thread. Every connection gets
 //! its own task, so several Locus processes (for example a development build
 //! and the installed app) can talk to one host at the same time. A new
 //! instance is created as soon as a client connects, keeping the name
@@ -9,13 +9,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(windows)]
 use tokio::net::windows::named_pipe::{NamedPipeServer, PipeMode, ServerOptions};
 
 use crate::broker::{handle_line, Broker};
+#[cfg(windows)]
 use crate::pipe_security::PipeSecurity;
 
+#[cfg(windows)]
 const ERROR_ACCESS_DENIED: i32 = 5;
 
+#[cfg(windows)]
 fn create_server(
     pipe_name: &str,
     first: bool,
@@ -34,7 +38,10 @@ fn create_server(
     }
 }
 
-async fn serve_connection(broker: Arc<Broker>, server: NamedPipeServer) {
+async fn serve_connection(
+    broker: Arc<Broker>,
+    server: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
+) {
     let (read_half, mut write_half) = tokio::io::split(server);
     let (client, outbox) = broker.register_client();
     eprintln!(
@@ -86,6 +93,7 @@ async fn serve_connection(broker: Arc<Broker>, server: NamedPipeServer) {
     );
 }
 
+#[cfg(windows)]
 pub(crate) async fn broker_main(broker: Arc<Broker>) {
     let pipe_name = broker.config.pipe_name.clone();
     eprintln!("[locus-native] broker listening on {pipe_name}");
@@ -133,4 +141,69 @@ pub(crate) async fn broker_main(broker: Arc<Broker>) {
         }
     }
     eprintln!("[locus-native] broker loop exited");
+}
+
+#[cfg(unix)]
+fn bind_socket(path: &std::path::Path) -> std::io::Result<tokio::net::UnixListener> {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::FileTypeExt;
+    use tokio::net::UnixListener;
+
+    match UnixListener::bind(path) {
+        Err(e) if e.kind() == ErrorKind::AddrInUse => {
+            // A crashed editor can leave a stale socket. Never unlink a
+            // live listener, symlink, or regular file with the same name.
+            if std::fs::symlink_metadata(path)?.file_type().is_socket()
+                && std::os::unix::net::UnixStream::connect(path)
+                    .is_err_and(|e| e.kind() == ErrorKind::ConnectionRefused)
+            {
+                std::fs::remove_file(path)?;
+                UnixListener::bind(path)
+            } else {
+                Err(e)
+            }
+        }
+        result => result,
+    }
+}
+
+#[cfg(unix)]
+pub(crate) async fn broker_main(broker: Arc<Broker>) {
+    let path = match locus_native_protocol::unix_socket::path(&broker.config.pipe_name) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("[locus-native] socket directory error: {e}");
+            return;
+        }
+    };
+    let listener = loop {
+        if broker.shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        match bind_socket(&path) {
+            Ok(listener) => break listener,
+            Err(e) => {
+                eprintln!("[locus-native] failed to bind {}: {e}", path.display());
+                tokio::select! {
+                    _ = broker.shutdown_notify.notified() => return,
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => continue,
+                }
+            }
+        }
+    };
+    while !broker.shutdown.load(Ordering::SeqCst) {
+        tokio::select! {
+            _ = broker.shutdown_notify.notified() => break,
+            result = listener.accept() => match result {
+                Ok((stream, _)) => {
+                    tokio::spawn(serve_connection(Arc::clone(&broker), stream));
+                }
+                Err(e) => {
+                    eprintln!("[locus-native] accept failed: {e}");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            },
+        }
+    }
+    let _ = std::fs::remove_file(path);
 }

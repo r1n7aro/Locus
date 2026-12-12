@@ -781,7 +781,7 @@ namespace Locus
 
         private static void NativeRefreshBackgroundHook(bool force)
         {
-            if (!_nativeBridgeActive)
+            if (!_nativeBridgeActive || Application.platform != RuntimePlatform.WindowsEditor)
                 return;
 
             double now = EditorApplication.timeSinceStartup;

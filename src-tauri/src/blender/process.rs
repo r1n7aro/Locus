@@ -9,6 +9,11 @@ pub struct ProcessInfo {
     pub created_at_ms: Option<u64>,
 }
 
+#[cfg(target_os = "macos")]
+pub const BLENDER_IMAGE: &str = "Blender";
+#[cfg(not(target_os = "macos"))]
+pub const BLENDER_IMAGE: &str = "blender.exe";
+
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
@@ -156,9 +161,42 @@ mod imp {
 mod imp {
     use super::ProcessInfo;
 
+    #[cfg(target_os = "macos")]
+    pub fn list_named(image_name: &str) -> Vec<ProcessInfo> {
+        let Ok(ps) = std::process::Command::new("/bin/ps")
+            .args(["-axww", "-o", "pid=", "-o", "comm="])
+            .output()
+        else {
+            return Vec::new();
+        };
+        String::from_utf8_lossy(&ps.stdout)
+            .lines()
+            .filter_map(|line| {
+                let (pid, command) = line.trim().split_once(char::is_whitespace)?;
+                let path = std::path::Path::new(command.trim());
+                if !path.file_name()?.to_str()?.eq_ignore_ascii_case(image_name) {
+                    return None;
+                }
+                let mut info = identity(pid.parse().ok()?)?;
+                if path.is_absolute() {
+                    info.image_path = Some(path.to_string_lossy().into_owned());
+                }
+                Some(info)
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn identity(pid: u32) -> Option<ProcessInfo> {
+        let created = crate::process_util::macos_process_started_ms(pid).ok()??;
+        Some(ProcessInfo { pid, image_path: None, created_at_ms: Some(created) })
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub fn list_named(_image_name: &str) -> Vec<ProcessInfo> {
         Vec::new()
     }
+    #[cfg(not(target_os = "macos"))]
     pub fn identity(_pid: u32) -> Option<ProcessInfo> {
         None
     }
@@ -179,7 +217,7 @@ pub fn is_same_process(pid: u32, created_at_ms: u64) -> bool {
     })
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 mod tests {
     use super::*;
 

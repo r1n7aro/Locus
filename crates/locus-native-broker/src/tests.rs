@@ -570,6 +570,7 @@ fn shared_memory_status_trims_events_to_payload_budget() {
     assert!(value["events"].as_array().unwrap().len() < STATUS_EVENT_BUFFER_LIMIT);
 }
 
+#[cfg(windows)]
 #[test]
 fn state_plane_is_readable_with_the_protocol_reader() {
     let mut config = config("plane");
@@ -714,4 +715,43 @@ fn the_writer_waits_for_frames_and_stops_when_closed() {
         assert_eq!(writer.await.unwrap(), vec![b"a\n".to_vec(), b"b\n".to_vec()]);
         tokio::time::timeout(Duration::from_secs(1), outbox.closed()).await.unwrap();
     });
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unix_broker_recovers_a_stale_socket_and_serves_reloading_status() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixStream;
+
+    let broker = Arc::new(broker(&format!("socket-{}", std::process::id())));
+    let path = locus_native_protocol::unix_socket::path(&broker.config.pipe_name).unwrap();
+    // Simulate an editor that exited without unlinking its socket.
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    let server = tokio::spawn(crate::server::broker_main(Arc::clone(&broker)));
+    broker.set_managed_state(RELOADING, 3, Some("editing".into()));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut socket = loop {
+            if let Ok(socket) = UnixStream::connect(&path).await {
+                break BufReader::new(socket);
+            }
+            tokio::task::yield_now().await;
+        };
+        socket
+            .write_all(b"{\"id\":\"1\",\"type\":\"broker_status\"}\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        socket.read_line(&mut line).await.unwrap();
+        let frame: Value = serde_json::from_str(&line).unwrap();
+        let status: Value = serde_json::from_str(frame["message"].as_str().unwrap()).unwrap();
+        assert_eq!(status["managedState"], "reloading");
+        assert_eq!(status["domainGeneration"], 3);
+        assert_eq!(status["processId"], std::process::id());
+        assert!(!broker.native_capabilities().contains("broker_state_mmf_v1"));
+        broker.shutdown();
+        server.await.unwrap();
+        assert!(!path.exists());
+    })
+    .await
+    .unwrap();
 }

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runIlRepack } from "./run-ilrepack.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -179,7 +180,7 @@ async function buildBundle() {
   await rm(bundleOutputDir, { recursive: true, force: true });
   await mkdir(bundleOutputDir, { recursive: true });
 
-  run(ilRepackExe, [
+  runIlRepack(ilRepackExe, [
     "/target:library",
     "/ndebug",
     "/parallel",
@@ -188,7 +189,7 @@ async function buildBundle() {
     `/lib:${sourceDir}`,
     stubDll,
     ...inputDlls.map((fileName) => path.join(sourceDir, fileName)),
-  ]);
+  ], repoRoot);
 
   const output = await stat(tmpOutputDll);
   if (output.size === 0) {

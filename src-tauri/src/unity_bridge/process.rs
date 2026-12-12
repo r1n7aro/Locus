@@ -58,7 +58,7 @@ struct Win32UnityProcess {
 /// Manifest the Unity editor (2017.1+) writes to `Library/EditorInstance.json`
 /// while it has the project open and removes again on clean shutdown. Extra
 /// fields (`version`, `app_contents_path`) are ignored.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Debug, Deserialize)]
 struct EditorInstanceManifest {
     process_id: u32,
@@ -409,12 +409,17 @@ pub(super) async fn refresh_known_project_editor_process_liveness(
     })
 }
 
+#[cfg(target_os = "macos")]
+fn is_process_alive(process_id: u32) -> Result<bool, String> {
+    Ok(crate::process_util::macos_process_started_ms(process_id)?.is_some())
+}
+
 #[cfg(windows)]
 fn is_process_alive(process_id: u32) -> Result<bool, String> {
     Ok(probe_native::query_process_facts(process_id)?.alive)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn is_process_alive(_process_id: u32) -> Result<bool, String> {
     Err("Unity process liveness detection is only supported on Windows".to_string())
 }
@@ -436,6 +441,15 @@ fn classify_process_identity_liveness(
     UnityProcessIdentityLiveness::Alive
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn query_process_identity_liveness(
+    process_id: u32,
+    expected_created_at_ms: Option<u64>,
+) -> Result<UnityProcessIdentityLiveness, String> {
+    let started = crate::process_util::macos_process_started_ms(process_id)?;
+    Ok(classify_process_identity_liveness(started.is_some(), started, expected_created_at_ms))
+}
+
 #[cfg(windows)]
 pub(crate) fn query_process_identity_liveness(
     process_id: u32,
@@ -449,7 +463,7 @@ pub(crate) fn query_process_identity_liveness(
     ))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn query_process_identity_liveness(
     _process_id: u32,
     _expected_created_at_ms: Option<u64>,
@@ -538,7 +552,7 @@ pub async fn query_current_project_editor_process(project_path: &str) -> UnityEd
 
 /// Process creation time (ms since the Unix epoch) for `process_id`, used to
 /// detect PID reuse across editor restarts and to derive "recently launched".
-/// `None` when it cannot be read (process gone, access denied, non-Windows).
+/// `None` when it cannot be read (process gone, access denied).
 #[cfg(windows)]
 pub(crate) fn process_created_at_unix_ms(process_id: u32) -> Option<u64> {
     probe_native::query_process_facts(process_id)
@@ -546,7 +560,12 @@ pub(crate) fn process_created_at_unix_ms(process_id: u32) -> Option<u64> {
         .and_then(|facts| facts.created_at_unix_ms)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) fn process_created_at_unix_ms(process_id: u32) -> Option<u64> {
+    crate::process_util::macos_process_started_ms(process_id).ok().flatten()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn process_created_at_unix_ms(_process_id: u32) -> Option<u64> {
     None
 }
@@ -784,13 +803,41 @@ fn close_current_project_unity_processes_sync(
     _timeout: Duration,
     _force_first: bool,
 ) -> Result<UnityProjectProcessCloseResult, String> {
+    // Do not replace a loaded native plugin, or signal a potentially
+    // unrelated PID based solely on a project-supplied manifest.
+    #[cfg(target_os = "macos")]
+    if query_current_project_editor_process_uncached(_project_path.to_string()).state
+        != UnityEditorProcessState::NotRunning
+    {
+        return Err("Close this project in Unity before updating the Locus plugin on macOS.".into());
+    }
     Ok(UnityProjectProcessCloseResult {
         process_ids: Vec::new(),
         forced_process_ids: Vec::new(),
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) fn query_current_project_editor_process_uncached(project_path: String) -> UnityEditorProcessInfo {
+    let now = unix_now_ms();
+    if let Some(info) = probe_editor_instance_manifest(&project_path, now) {
+        return info;
+    }
+    // During startup and shutdown the manifest may be missing. Retain the
+    // project markers and plugin while the project lock is held.
+    let lock = Path::new(&project_path).join("Temp/UnityLockfile");
+    match std::fs::File::open(lock) {
+        Ok(file) if file.try_lock().is_err() => {
+            UnityEditorProcessInfo::unknown(now, "Unity still holds the project lock")
+        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            UnityEditorProcessInfo::unknown(now, e.to_string())
+        }
+        _ => UnityEditorProcessInfo::not_running(now),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn query_current_project_editor_process_uncached(_project_path: String) -> UnityEditorProcessInfo {
     UnityEditorProcessInfo::unknown(
         unix_now_ms(),
@@ -798,7 +845,7 @@ pub(crate) fn query_current_project_editor_process_uncached(_project_path: Strin
     )
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn editor_instance_manifest_path(project_path: &str) -> std::path::PathBuf {
     Path::new(strip_extended_path_prefix(project_path))
         .join("Library")
@@ -821,7 +868,7 @@ fn normalize_executable_path(path: &str) -> String {
 /// verified running editor; every inconclusive outcome (missing or malformed
 /// manifest, dead or unverifiable process) returns `None` so the caller falls
 /// back to process enumeration.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn probe_editor_instance_manifest(
     project_path: &str,
     checked_at_ms: u64,
@@ -848,17 +895,48 @@ fn probe_editor_instance_manifest(
         return None;
     }
 
-    let facts = probe_native::query_process_facts(manifest.process_id).ok()?;
-    if !facts.alive {
-        return None;
-    }
-    let image_path = facts.image_path?;
+    #[cfg(windows)]
+    let (image_path, created_at) = {
+        let facts = probe_native::query_process_facts(manifest.process_id).ok()?;
+        if !facts.alive {
+            return None;
+        }
+        (facts.image_path?, facts.created_at_unix_ms)
+    };
+    #[cfg(target_os = "macos")]
+    let (image_path, created_at) = {
+        let created_at = process_created_at_unix_ms(manifest.process_id)?;
+        let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: proc_pidpath is given a writable buffer of the specified size.
+        let len = unsafe {
+            libc::proc_pidpath(manifest.process_id as i32, path.as_mut_ptr().cast(), path.len() as u32)
+        };
+        let path = std::str::from_utf8(path.get(..usize::try_from(len).ok()?)?).ok()?;
+        let path = path.trim_end_matches('\0');
+        if !Path::new(path).ends_with("Contents/MacOS/Unity") {
+            return None;
+        }
+        if let Some(app_path) = manifest.app_path.as_deref().filter(|p| !p.is_empty()) {
+            let app = Path::new(app_path);
+            let executable = if app.extension().is_some_and(|ext| ext == "app") {
+                app.join("Contents/MacOS/Unity")
+            } else {
+                app.to_path_buf()
+            };
+            if dunce::canonicalize(executable).ok()? != dunce::canonicalize(path).ok()? {
+                return None;
+            }
+        }
+        (path.to_string(), Some(created_at))
+    };
 
     // Guard against PID reuse after a crash left a stale manifest: the process
     // must still run the executable the editor recorded (or at least a Unity
     // editor binary), and it must not have started after the manifest was
     // written — the writer necessarily predates its own file.
+    #[cfg(windows)]
     let normalized_image = normalize_executable_path(&image_path);
+    #[cfg(windows)]
     match manifest
         .app_path
         .as_deref()
@@ -872,7 +950,7 @@ fn probe_editor_instance_manifest(
         }
         None => {}
     }
-    if let (Some(created_ms), Some(modified_ms)) = (facts.created_at_unix_ms, manifest_modified_ms)
+    if let (Some(created_ms), Some(modified_ms)) = (created_at, manifest_modified_ms)
     {
         if created_ms > modified_ms.saturating_add(MANIFEST_MTIME_SLACK_MS) {
             return None;

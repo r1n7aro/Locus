@@ -123,7 +123,7 @@ pub const PROTOCOL_PATH_PREFIX: &str = "/latex/";
 
 /// URL prefix of published files in the webview.
 pub fn url_base() -> String {
-    let blob = locus_remote_protocol::BLOB_URL_PREFIX;
+    let blob = crate::binary_cache::BLOB_URL_PREFIX;
     format!("{}latex", blob.strip_suffix("blob/").unwrap_or(blob))
 }
 
@@ -1120,11 +1120,15 @@ mod tests {
     #[test]
     fn published_urls_route_through_the_binary_protocol() {
         let url = file_url("0123456789abcdef0123", 3, "p1.svg");
-        let path = url
-            .strip_prefix("http://locus-binary.localhost")
-            .expect("served by locus-binary");
+        let parsed = url::Url::parse(&url).unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(parsed.scheme(), "locus-binary");
+            assert_eq!(parsed.host_str(), Some("localhost"));
+        } else {
+            assert_eq!(parsed.host_str(), Some("locus-binary.localhost"));
+        }
         assert_eq!(
-            path.strip_prefix(PROTOCOL_PATH_PREFIX),
+            parsed.path().strip_prefix(PROTOCOL_PATH_PREFIX),
             Some("0123456789abcdef0123/3/p1.svg")
         );
     }

@@ -30,9 +30,9 @@ pub const MAIN_THREAD_STUCK_MS: i64 = 30_000;
 
 #[cfg(windows)]
 type PipeClient = tokio::net::windows::named_pipe::NamedPipeClient;
-/// Placeholder so the hub compiles elsewhere; Blender integration is
-/// Windows-only in the first release (`open_pipe` always fails).
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+type PipeClient = tokio::net::UnixStream;
+#[cfg(not(any(windows, target_os = "macos")))]
 type PipeClient = tokio::io::DuplexStream;
 
 static REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -851,9 +851,15 @@ async fn connection_loop(hub: Weak<Hub>, instance: Arc<Instance>) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+async fn open_pipe(pipe: &str) -> Result<PipeClient, String> {
+    let path = locus_native_protocol::unix_socket::path(pipe).map_err(|e| e.to_string())?;
+    PipeClient::connect(path).await.map_err(|e| format!("Blender socket open failed: {e}"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 async fn open_pipe(_pipe: &str) -> Result<PipeClient, String> {
-    Err("Blender integration is only available on Windows".to_string())
+    Err("Blender integration is only available on Windows and macOS".to_string())
 }
 
 #[cfg(windows)]
@@ -1035,7 +1041,7 @@ pub fn unregistered_processes(hub: &Hub) -> Vec<super::process::ProcessInfo> {
         .iter()
         .map(|instance| instance.registration().pid)
         .collect::<std::collections::BTreeSet<_>>();
-    super::process::list_named("blender.exe")
+    super::process::list_named(super::process::BLENDER_IMAGE)
         .into_iter()
         .filter(|process| !registered.contains(&process.pid))
         .collect()

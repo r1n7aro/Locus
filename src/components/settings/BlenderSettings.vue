@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { t } from "../../i18n";
+import { detectShortcutPlatform } from "../../composables/keyboardShortcutCore";
 import { useServiceSwitches } from "../../composables/useServiceSwitches";
 import {
   addBlenderInstallation,
@@ -120,7 +121,7 @@ async function addInstallation() {
   const selected = await open({
     multiple: false,
     directory: false,
-    filters: [{ name: "Blender", extensions: ["exe"] }],
+    filters: [{ name: "Blender", extensions: [detectShortcutPlatform() === "mac" ? "app" : "exe"] }],
   });
   if (typeof selected !== "string" || !selected) return;
   await run("add", () => addBlenderInstallation(selected));

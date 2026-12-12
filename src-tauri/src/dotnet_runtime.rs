@@ -6,7 +6,7 @@
 //! dotnet-runtime archive is downloaded once into the persistent app config dir
 //! and reused by every sidecar.
 //!
-//! The runtime is cached under `%APPDATA%/locus/csharp-lsp/dotnet/{ver}/{rid}`.
+//! The runtime is cached under `csharp-lsp/dotnet/{ver}/{rid}` in the config dir.
 //! That `csharp-lsp` path segment is legacy: it predates the runtime being
 //! shared, and is preserved verbatim so existing users do not re-download the
 //! ~30 MB archive after this module was split out of `csharp_lsp::assets`.
@@ -17,7 +17,11 @@ use tokio::io::AsyncWriteExt;
 
 /// The runtime line all managed sidecars target. Both the LSP server and the
 /// compile server are framework-dependent against this.
-pub const DOTNET_RUNTIME_VERSION: &str = "10.0.9";
+pub const DOTNET_RUNTIME_VERSION: &str = if cfg!(target_os = "macos") {
+    "10.0.16" // Update the SHA-512 pins in extract_macos_runtime alongside this.
+} else {
+    "10.0.9"
+};
 const DOTNET_RUNTIME_MAJOR: &str = "10.";
 const COMPLETE_MARKER: &str = ".locus-complete";
 
@@ -39,14 +43,12 @@ pub struct ResolvedDotnet {
 }
 
 pub fn platform_rid() -> Option<&'static str> {
-    // The download/extract pipeline below assumes zip archives; macOS/Linux
-    // runtime archives are tar.gz, so only Windows is wired up for now.
-    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        Some("win-x64")
-    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-        Some("win-arm64")
-    } else {
-        None
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some("win-x64"),
+        ("windows", "aarch64") => Some("win-arm64"),
+        ("macos", "x86_64") => Some("osx-x64"),
+        ("macos", "aarch64") => Some("osx-arm64"),
+        _ => None,
     }
 }
 
@@ -66,11 +68,75 @@ fn dotnet_dir(rid: &str) -> Result<PathBuf, String> {
         .join(rid))
 }
 
+fn runtime_archive_name(rid: &str) -> String {
+    let ext = if rid.starts_with("osx-") {
+        "tar.gz"
+    } else {
+        "zip"
+    };
+    format!("dotnet-runtime-{DOTNET_RUNTIME_VERSION}-{rid}.{ext}")
+}
+
 fn dotnet_download_url(rid: &str) -> String {
     format!(
-        "https://builds.dotnet.microsoft.com/dotnet/Runtime/{v}/dotnet-runtime-{v}-{rid}.zip",
-        v = DOTNET_RUNTIME_VERSION
+        "https://builds.dotnet.microsoft.com/dotnet/Runtime/{DOTNET_RUNTIME_VERSION}/{}",
+        runtime_archive_name(rid)
     )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn extract_macos_runtime(rid: &str, archive: &Path, target: &Path) -> Result<(), String> {
+    use sha2::{Digest, Sha512};
+    use std::io::{Read, Seek};
+
+    // SHA-512 from https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+    let expected = match rid {
+        "osx-arm64" => "33373e33c543962c02936761c1f5f0fa766896b503f878bc4b6bcb153175f1595e2788c40a9c8592bfc338cfc13080189668cc9b97dba396d8370dee1ba727f7",
+        "osx-x64" => "d0ee2807121728e01e0520f8e87c6cec3f0b450c86e6ceb41e52b73df2a02cf5f13d9845f7c2df0085ae93346710c4de12c91ddafe079d336f5ce78b9a2fa5cb",
+        _ => return Err(format!("Unsupported macOS runtime: {rid}")),
+    };
+    let mut file =
+        std::fs::File::open(archive).map_err(|e| format!("Failed to open runtime: {e}"))?;
+    let mut hasher = Sha512::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let n = file
+            .read(&mut buffer)
+            .map_err(|e| format!("Failed to read runtime: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if actual != expected {
+        return Err(format!(
+            "SHA-512 mismatch for {}",
+            runtime_archive_name(rid)
+        ));
+    }
+
+    // macOS ships bsdtar, which preserves the host's executable bit.
+    // Reuse the verified file handle even if a concurrent installer moved it.
+    file.rewind()
+        .map_err(|e| format!("Failed to rewind runtime: {e}"))?;
+    let result = std::process::Command::new("/usr/bin/tar")
+        .args(["-xzf", "-", "-C"])
+        .arg(target)
+        .stdin(file)
+        .output()
+        .map_err(|e| format!("Failed to run tar: {e}"))?;
+    if !result.status.success() {
+        return Err(format!(
+            "Runtime extraction failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    Ok(())
 }
 
 pub fn is_complete(dir: &Path) -> bool {
@@ -208,7 +274,10 @@ pub fn extract_zip(
 /// otherwise race on remove_dir_all + extract in the shared install dir.
 static INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-async fn ensure_dotnet_installed(rid: &str, progress: &ProgressFn<'_>) -> Result<PathBuf, String> {
+async fn ensure_dotnet_installed(
+    rid: &'static str,
+    progress: &ProgressFn<'_>,
+) -> Result<PathBuf, String> {
     let dir = dotnet_dir(rid)?;
     let exe = dir.join(if cfg!(windows) {
         "dotnet.exe"
@@ -221,14 +290,23 @@ async fn ensure_dotnet_installed(rid: &str, progress: &ProgressFn<'_>) -> Result
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create runtime dir: {e}"))?;
 
-    let archive = dir.join("dotnet-runtime.zip");
+    let archive = dir.join(runtime_archive_name(rid));
     download_to_file(&dotnet_download_url(rid), &archive, progress).await?;
 
     let extract_dir = dir.clone();
     let archive_path = archive.clone();
-    tokio::task::spawn_blocking(move || extract_zip(&archive_path, &extract_dir, None))
-        .await
-        .map_err(|e| format!("Extraction task failed: {e}"))??;
+    tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        {
+            extract_macos_runtime(rid, &archive_path, &extract_dir)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            extract_zip(&archive_path, &extract_dir, None)
+        }
+    })
+    .await
+    .map_err(|e| format!("Extraction task failed: {e}"))??;
     let _ = std::fs::remove_file(&archive);
 
     if !exe.is_file() {
@@ -314,4 +392,35 @@ pub async fn ensure_dotnet(progress: &ProgressFn<'_>) -> Result<ResolvedDotnet, 
         ],
         source: "managed",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_archive_matches_platform() {
+        for (rid, extension) in [
+            ("osx-arm64", "tar.gz"),
+            ("osx-x64", "tar.gz"),
+            ("win-arm64", "zip"),
+            ("win-x64", "zip"),
+        ] {
+            let version = DOTNET_RUNTIME_VERSION;
+            assert!(dotnet_download_url(rid).ends_with(&format!(
+                "/{version}/dotnet-runtime-{version}-{rid}.{extension}"
+            )));
+        }
+    }
+
+    #[test]
+    fn macos_runtime_rejects_invalid_archive_before_extraction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runtime.tar.gz");
+        std::fs::write(&path, b"invalid archive").unwrap();
+        for rid in ["osx-arm64", "osx-x64"] {
+            let error = extract_macos_runtime(rid, &path, dir.path()).unwrap_err();
+            assert!(error.contains("SHA-512 mismatch"), "{error}");
+        }
+    }
 }

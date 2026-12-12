@@ -20,13 +20,18 @@ const STANDARD_LICENSE_FILES = {
   "MPL-2.0": path.join(THIRD_PARTY_SPDX_DIR, "MPL-2.0.txt"),
 };
 
+const isMac = process.platform === "darwin";
+const rustTarget = isMac
+  ? `${process.arch === "arm64" ? "aarch64" : "x86_64"}-apple-darwin`
+  : "x86_64-pc-windows-msvc";
+
 const BUNDLED_BINARIES = [
   {
     kind: "redistributable-binary",
     name: "ONNX Runtime",
     version: "1.23.0",
     sourceDir: path.join(THIRD_PARTY_SOURCE_DIR, "onnxruntime-1.23.0"),
-    distributedFiles: [
+    distributedFiles: isMac ? ["libonnxruntime.dylib"] : [
       "onnxruntime.dll",
       "onnxruntime_providers_shared.dll",
     ],
@@ -259,7 +264,8 @@ function generateBinaryBundle() {
 }
 
 function bundledBinaryEntries() {
-  return [...BUNDLED_BINARIES, ...githubCliBinaryEntries(), ...renderDocBinaryEntries()];
+  const runtimes = isMac ? BUNDLED_BINARIES.filter(({ name }) => name !== "DirectML") : BUNDLED_BINARIES;
+  return [...runtimes, ...githubCliBinaryEntries(), ...(isMac ? [] : renderDocBinaryEntries())];
 }
 
 function renderDocBinaryEntries() {
@@ -363,7 +369,7 @@ function loadCargoMetadata() {
       "--manifest-path",
       RUST_MANIFEST_PATH,
       "--filter-platform",
-      "x86_64-pc-windows-msvc",
+      rustTarget,
     ],
     {
       cwd: ROOT_DIR,

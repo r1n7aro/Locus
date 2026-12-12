@@ -20,13 +20,14 @@ Rules (both directions unless noted):
 * Anything else: an error naming the location (`args["mesh"][2]`), or in
   lenient mode (`blender_execute` results) its repr plus a warning.
 
-Attachments are {"b64": ...} up to the inline limit, else a named shared
-memory reference {"shm": name, "size": n} (see `shm`).
+Attachments are {"b64": ...}. On Windows large attachments use a named
+shared memory reference {"shm": name, "size": n} (see `shm`).
 """
 
 import base64
 import math
 import pathlib
+import sys
 
 from .images import Image
 
@@ -94,7 +95,7 @@ class Encoder:
 
     def attachment(self, data):
         data = bytes(data)
-        if len(data) <= self.inline_limit or self.shm_pool is None:
+        if len(data) <= self.inline_limit or self.shm_pool is None or sys.platform != "win32":
             return {"b64": base64.b64encode(data).decode("ascii")}
         ref = self.shm_pool.put(data, self.call_id)
         self.shm_names.append(ref["shm"])
