@@ -4,20 +4,41 @@ set -euo pipefail
 dmg=${1:?expected a DMG}
 arch=${2:-$(uname -m)}
 work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
 mount="$work/disk"
+attached=0
 pid=
+detach_image() {
+  local attempt
+  for attempt in 1 2 3; do
+    if hdiutil detach "$mount" -quiet; then
+      attached=0
+      return 0
+    fi
+    sleep "$attempt"
+  done
+  echo "Could not detach the disk image at $mount" >&2
+  return 1
+}
 cleanup() {
   if [[ -n $pid ]]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   fi
-  hdiutil detach "$mount" -quiet || true
+  # Never recurse into a mounted volume, even if a previous check failed.
+  if (( attached )); then detach_image || return 1; fi
+  cd /
   rm -rf "$work"
 }
 hdiutil verify "$dmg"
 hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+attached=1
 trap cleanup EXIT
-app="$mount/Locus.app"
+# Test the same copy that a user would install. Starting the app on the
+# mounted volume can leave it busy while WebKit helpers are exiting.
+app="$work/Locus.app"
+ditto "$mount/Locus.app" "$app"
+detach_image
 resources="$app/Contents/Resources"
 exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
 codesign --verify --deep --strict --verbose "$app"
@@ -40,6 +61,7 @@ pid=$!
 for _ in {1..60}; do
   if ! kill -0 "$pid" 2>/dev/null; then break; fi
   if grep -q 'phase=setup_done' startup.log && grep -q 'phase=webview_page_load .*event=finished' startup.log; then
+    echo "Locus ($arch) started and finished loading its WebView"
     exit 0
   fi
   sleep 1
