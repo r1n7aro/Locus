@@ -277,6 +277,7 @@ fn append_installed_plugin(
     append_field(&mut line, "skills", plugin.skills.len());
     append_field(&mut line, "views", plugin.views.len());
     append_field(&mut line, "drawers", plugin.drawers.len());
+    append_field(&mut line, "composerActions", plugin.composer_actions.len());
     if let Some(project_independent) = plugin.compatibility.project_independent {
         append_field(&mut line, "project_independent", project_independent);
     }
@@ -1452,6 +1453,7 @@ mod tests {
             }],
             views: Vec::new(),
             drawers: Vec::new(),
+            composer_actions: Vec::new(),
         }
     }
 

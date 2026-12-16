@@ -1,6 +1,25 @@
 import type { ChatMessage, ImageAttachment, SessionTurnPreview } from "../../types";
 import { displayUserMessageContent } from "../../composables/chatUserMessageDisplay";
 
+/** A turn can contain progress reports, tools and the answer in one group.
+ * Keep adjacent text fragments of the final message together. Never cross
+ * a tool boundary looking for an answer in an unfinished turn. */
+export function latestReplyStartKey(segments: readonly {
+  type: string; key: string; itemId: string; content?: string;
+}[]): string | null {
+  let itemId: string | undefined;
+  let start: string | null = null;
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const part = segments[i]!;
+    if (part.type === "knowledgeProposal") continue;
+    if (part.type !== "content" || (itemId !== undefined && itemId !== part.itemId)) break;
+    if (!part.content?.trim()) continue;
+    itemId = part.itemId;
+    start = part.key;
+  }
+  return start;
+}
+
 export interface ChatTurnNavigationItem {
   id: string;
   prompt: string;

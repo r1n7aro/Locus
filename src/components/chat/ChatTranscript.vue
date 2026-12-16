@@ -2,6 +2,7 @@
 import { computed, nextTick, onUnmounted, provide, ref, shallowRef, useSlots, watch } from "vue";
 import { AGENT_ROUTES_SESSION_KEY } from "../../services/claudeAgentRoutes";
 import { FileText } from "lucide";
+import { latestReplyStartKey } from "./chatTurnNavigation";
 import type { ClaudeCodePhase, AssetRefAttachment, AssistantRenderPart, ChatMessage, ImageAttachment, ToolCallDisplay, ToolCallInfo, UserIntentMeta } from "../../types";
 import { locale, t } from "../../i18n";
 import {
@@ -226,6 +227,12 @@ const slots = useSlots();
 defineExpose({
   getScrollElement: () => scrollRef.value,
   getContentElement: () => contentRef.value,
+  getLatestReplyStartKey() {
+    const groups = groupedMessages.value;
+    const group = groups[groups.length - 1];
+    if (!group || group.role !== "assistant" || isCompactMarkerGroup(group) || noticeGroupLabel(group) !== null) return null;
+    return latestReplyStartKey(historyRenderSegmentsForGroup(group));
+  },
   scrollToBottom() {
     const element = scrollRef.value;
     if (!element) return;

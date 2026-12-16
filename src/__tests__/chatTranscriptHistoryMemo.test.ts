@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createPinia } from "pinia";
-import { createApp, h, nextTick, reactive, type App } from "vue";
+import { createApp, h, nextTick, reactive, shallowRef, type App } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssistantRenderPart, ChatMessage, DiffHunk, ToolCallDisplay, ToolCallInfo } from "../types";
 
@@ -150,11 +150,12 @@ function mountTranscript(messages = baseMessages(), extra: Record<string, unknow
   });
   const host = document.createElement("div");
   document.body.append(host);
-  const app = createApp({ render: () => h(ChatTranscript, props) });
+  const transcript = shallowRef<InstanceType<typeof ChatTranscript>>();
+  const app = createApp({ render: () => h(ChatTranscript, { ...props, ref: transcript }) });
   app.use(createPinia());
   app.mount(host);
   apps.push(app);
-  return { props, host };
+  return { props, host, transcript };
 }
 
 async function flush() {
@@ -167,6 +168,20 @@ async function flush() {
 const updatesOf = (ids: string) => mocks.collectionUpdates.get(ids) ?? 0;
 
 describe("ChatTranscript history memoization", () => {
+  it("exposes only the latest reply's rendered text key, never the previous turn", async () => {
+    const { props, host, transcript } = mountTranscript(baseMessages(), { isStreaming: false });
+    await flush();
+    expect(transcript.value!.getLatestReplyStartKey()).toBeNull();
+    props.messages = [...baseMessages().slice(0, -1), toolMessage("a2", currentRead, "Final answer")];
+    await flush();
+    const key = transcript.value!.getLatestReplyStartKey();
+    expect(key).toBeTruthy();
+    expect(host.querySelector(`[data-render-part-kind="text"][data-render-part-key="${key}"]`)?.textContent).toBe("Final answer");
+    props.messages = [...props.messages, { id: "u3", role: "user", content: "Third", createdAt: 4 }];
+    await flush();
+    expect(transcript.value!.getLatestReplyStartKey()).toBeNull();
+  });
+
   it("does not re-render earlier groups for live tool calls, streaming text, or status changes", async () => {
     const { props } = mountTranscript();
     await flush();

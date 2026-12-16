@@ -4,6 +4,7 @@ import type { ChatMessage } from "../types";
 import {
   buildChatTurnNavigationItems,
   findActiveChatTurnIds,
+  latestReplyStartKey,
   normalizeChatTurnPreview,
 } from "../components/chat/chatTurnNavigation";
 
@@ -16,6 +17,18 @@ function message(
 }
 
 describe("chat turn navigation", () => {
+  it("jumps to the first contiguous fragment after the last tool call", () => {
+    const progress = { type: "content", key: "plan", itemId: "a", content: "Checking" };
+    const tool = { type: "toolCalls", key: "work", itemId: "a" };
+    const answer = { ...progress, key: "answer", content: "Summary" };
+    const tail = { ...answer, key: "tail", content: "Details" };
+    expect(latestReplyStartKey([progress, tool, answer, tail])).toBe("answer");
+    expect(latestReplyStartKey([progress, { ...answer, itemId: "b" }])).toBe("answer");
+    expect(latestReplyStartKey([progress, tool, { ...tail, content: " " }])).toBeNull();
+    expect(latestReplyStartKey([progress, tool])).toBeNull();
+    expect(latestReplyStartKey([])).toBeNull();
+  });
+
   it("keeps every user turn and pairs it with the first following response", () => {
     const items = buildChatTurnNavigationItems([
       message("u1", "user", "First prompt"),

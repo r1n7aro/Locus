@@ -1848,6 +1848,7 @@ function formatComponentSummary(plugin: InstalledPluginSummary): string {
     ruleCount ? t("plugin.component.rules", ruleCount) : "",
     plugin.skills.length ? t("plugin.component.skills", plugin.skills.length) : "",
     plugin.views.length ? t("plugin.component.views", plugin.views.length) : "",
+    plugin.composerActions?.length ? t("plugin.component.composerActions", plugin.composerActions.length) : "",
   ].filter(Boolean).join(" / ") || t("common.none");
 }
 

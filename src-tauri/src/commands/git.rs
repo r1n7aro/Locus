@@ -12,17 +12,11 @@ use super::auth::CodexAuthStateHandle;
 use crate::auth::AuthState;
 use crate::config::AppConfig;
 use crate::error::{AppError, ErrorSeverity};
-use crate::llm::claude_code_cli::{
-    self, ClaudeCodeAssistantMessage, ClaudeCodeCliOptions, ClaudeCodeHost, ClaudeCodeHostFuture,
-    ClaudeCodeToolResult,
-};
 use crate::process_util::{
     async_command, augment_path_with_git, command, discover_git_runtimes, git_env_override,
     git_is_in_path, git_runtime_key, git_version, normalize_git_path, probe_git_runtime,
     program_in_path, refresh_git_resolution, GitDiscoverySource, GitRuntimeCandidate,
 };
-use crate::session::models::{ChatMessage, MessageRole};
-use crate::tool::ToolResult;
 use crate::workspace_service::runtime::WorkspaceLease;
 use crate::workspace_service::{
     ProjectCollaborationSnapshot, ProjectId, ProjectRegistry, WorkspaceRef, WorkspaceResolveError,
@@ -5259,160 +5253,6 @@ fn normalize_commit_description(description: &str) -> String {
         .join("\n")
 }
 
-#[derive(Default)]
-struct GitClaudeCodeHost {
-    streamed_text: String,
-    last_assistant: Option<ClaudeCodeAssistantMessage>,
-}
-
-impl ClaudeCodeHost for GitClaudeCodeHost {
-    fn on_text_delta(&mut self, delta: String) {
-        self.streamed_text.push_str(&delta);
-    }
-
-    fn on_thinking_delta(&mut self, _delta: String) {}
-
-    fn on_tool_call_start(&mut self, _tool_call_id: String, _tool_name: String) {}
-
-    fn on_assistant_message(&mut self, message: ClaudeCodeAssistantMessage) -> Result<(), String> {
-        self.last_assistant = Some(message);
-        Ok(())
-    }
-
-    fn execute_tool<'a>(
-        &'a mut self,
-        _request_id: &'a str,
-        tool_name: &'a str,
-        _arguments: serde_json::Value,
-    ) -> ClaudeCodeHostFuture<'a> {
-        Box::pin(async move {
-            ClaudeCodeToolResult::from(ToolResult {
-                output: format!(
-                    "Tool '{}' is not available while generating git commit messages.",
-                    tool_name
-                ),
-                is_error: true,
-            })
-        })
-    }
-}
-
-async fn generate_commit_message_with_claude_code(
-    cwd: &str,
-    selected_model: &str,
-    user_prompt: &str,
-) -> Result<String, AppError> {
-    let selected_model = selected_model.trim();
-    let mut host = GitClaudeCodeHost::default();
-    #[cfg(feature = "server-client")]
-    let server_bound = crate::server_client::binding_for_model(selected_model)?.is_some();
-    #[cfg(not(feature = "server-client"))]
-    let server_bound = false;
-    let (remote, locus_session_id) = if server_bound {
-        // The relay owns remote configuration and requires a UUID for its user-scoped session.
-        (None, uuid::Uuid::new_v4().to_string())
-    } else {
-        (claude_code_cli::ssh::load_settings()?.remote, format!("git_commit_{}", uuid::Uuid::new_v4()))
-    };
-    let turn = claude_code_cli::run_ephemeral_turn(
-        ClaudeCodeCliOptions {
-            remote,
-            locus_session_id,
-            cwd: cwd.to_string(),
-            system_prompt: "You are a git commit message generator.".to_string(),
-            model: selected_model.to_string(),
-            effort: None,
-            resume_session_id: None,
-            tools: Vec::new(),
-            native_tool_search: false,
-            native_agents: false,
-            agents: serde_json::Value::Null,
-        },
-        serde_json::json!({
-            "role": "user",
-            "content": user_prompt,
-        }),
-        &mut host,
-    )
-    .await
-    .map_err(|e| format!("Claude Code CLI failed: {}", e))?;
-
-    let response_text = host
-        .last_assistant
-        .as_ref()
-        .map(|message| message.text.trim().to_string())
-        .filter(|text| !text.is_empty())
-        .or_else(|| {
-            let text = turn.final_text.trim().to_string();
-            (!text.is_empty()).then_some(text)
-        })
-        .unwrap_or_else(|| host.streamed_text.trim().to_string());
-
-    if response_text.is_empty() {
-        return Err("Claude Code CLI returned an empty commit message response"
-            .to_string()
-            .into());
-    }
-
-    Ok(response_text)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CommitMessageModelProvider {
-    OpenRouter,
-    OpenAiCodex,
-    ClaudeCode,
-    AnthropicDirect,
-}
-
-fn classify_commit_message_model_provider(
-    selected_model: &str,
-) -> Option<CommitMessageModelProvider> {
-    let selected_model = selected_model.trim();
-    #[cfg(feature = "server-client")]
-    let selected_model = crate::server_client::provider_model_id(selected_model);
-    if selected_model.is_empty() {
-        return None;
-    }
-
-    if selected_model.starts_with("openrouter/") {
-        return Some(CommitMessageModelProvider::OpenRouter);
-    }
-
-    if selected_model.starts_with("openai/") {
-        return Some(CommitMessageModelProvider::OpenAiCodex);
-    }
-
-    if selected_model.starts_with("claude_code/") {
-        return Some(CommitMessageModelProvider::ClaudeCode);
-    }
-
-    if !selected_model.contains('/') {
-        return Some(CommitMessageModelProvider::AnthropicDirect);
-    }
-
-    None
-}
-
-fn is_codex_unauthorized_error(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
-    lower.contains("401 unauthorized")
-        || lower.contains("http error: 401")
-        || lower.contains("api error (401")
-}
-
-async fn resolve_codex_commit_request_auth(
-    auth: &CodexAuthStateHandle,
-    force_refresh: bool,
-) -> Result<(String, Option<String>), String> {
-    let mut guard = auth.lock().await;
-    if force_refresh {
-        guard.retry_validation().await?;
-    }
-    let access_token = guard.access_token().await?;
-    Ok((access_token, guard.account_id()))
-}
-
 #[tauri::command]
 pub async fn git_generate_commit_message(
     app: tauri::AppHandle,
@@ -5460,32 +5300,6 @@ pub async fn git_generate_commit_message(
     let prompt_context = build_commit_generation_context(&cwd, &diff_stat, &diff_detail);
     let user_prompt = prompt_template.replace("{{diff}}", &prompt_context);
 
-    let user_msg = ChatMessage {
-        id: uuid::Uuid::new_v4().to_string(),
-        role: MessageRole::User,
-        content: user_prompt.clone(),
-        created_at: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64,
-        prompt_prefix: None,
-        prompt_suffix: None,
-        response_id: None,
-        content_order: None,
-        thinking_order: None,
-        tool_calls: None,
-        tool_call_id: None,
-        images: None,
-        asset_refs: None,
-        thinking_content: None,
-        thinking_duration: None,
-        thinking_signature: None,
-        knowledge_proposal: None,
-        render_parts: None,
-    };
-
-    let history = vec![user_msg];
-
     let requested_model = model
         .as_deref()
         .map(str::trim)
@@ -5503,146 +5317,17 @@ pub async fn git_generate_commit_message(
                 .ok_or_else(|| AppError::from("No model is configured in Locus".to_string()))?
         }
     };
-    let selected_model = selected_model.as_str();
-    let provider = classify_commit_message_model_provider(selected_model);
-
-    let response_text = if matches!(provider, Some(CommitMessageModelProvider::OpenRouter)) {
-        let api_key = api_key_state.read().await.clone();
-        if api_key.is_empty() {
-            return Err("OpenRouter API key not configured".to_string().into());
-        }
-        let api_model = crate::agent::instance::resolve_openrouter_model(selected_model);
-        let resp = crate::llm::openrouter::stream_chat(
-            &api_key,
-            &api_model,
-            "You are a git commit message generator.",
-            &history,
-            &[],
-            None,
-            None,
-            Some("OpenRouter"),
-            &[],
-            None,
-            None,
-            config.debug_enabled(),
-            |_| {},
-            |_| {},
-            |_, _| {},
-        )
-        .await?;
-        resp.text
-    } else if matches!(provider, Some(CommitMessageModelProvider::OpenAiCodex)) {
-        let transport = crate::commands::load_codex_model_config()
-            .map(|config| config.transport)
-            .unwrap_or_default();
-        let actual_model = crate::llm::codex::protocol_model_name(selected_model.trim());
-        let (request_auth, request_base_url): (_, Option<String>) = (codex.inner().clone(), None);
-        #[cfg(feature = "server-client")]
-        let (request_auth, request_base_url) = match crate::server_client::binding_for_model(selected_model.trim())? {
-            Some((binding, _)) => {
-                let base_url = crate::server_client::codex_base_url(&binding);
-                (Arc::new(tokio::sync::Mutex::new(crate::auth::codex::CodexAuthState::for_server(binding))), Some(base_url))
-            }
-            None => (request_auth, request_base_url),
-        };
-        let session_id = format!("git_commit_{}", uuid::Uuid::new_v4());
-        let mut turn_state = crate::llm::codex::TurnState::default();
-        let (access_token, account_id) = resolve_codex_commit_request_auth(&request_auth, false)
-            .await
-            .map_err(|e| format!("OpenAI Codex token failed (please re-login): {}", e))?;
-        let resp = match crate::llm::codex::stream_chat(
-            &access_token,
-            account_id.as_deref(),
-            transport,
-            request_base_url.as_deref(),
-            actual_model,
-            "You are a git commit message generator.",
-            &history,
-            &[],
-            None,
-            None,
-            false,
-            config.debug_enabled(),
-            Some(&session_id),
-            None,
-            &mut turn_state,
-            &|_| {},
-            &|_| {},
-            &|_, _| {},
-        )
-        .await
-        {
-            Ok(resp) => resp,
-            Err(error) if is_codex_unauthorized_error(&error) => {
-                let (access_token, account_id) = resolve_codex_commit_request_auth(&request_auth, true)
-                    .await
-                    .map_err(|e| format!("OpenAI Codex token refresh failed: {}", e))?;
-                crate::llm::codex::stream_chat(
-                    &access_token,
-                    account_id.as_deref(),
-                    transport,
-                    request_base_url.as_deref(),
-                    actual_model,
-                    "You are a git commit message generator.",
-                    &history,
-                    &[],
-                    None,
-                    None,
-                    false,
-                    config.debug_enabled(),
-                    Some(&session_id),
-                    None,
-                    &mut turn_state,
-                    &|_| {},
-                    &|_| {},
-                    &|_, _| {},
-                )
-                .await?
-            }
-            Err(error) => return Err(error.into()),
-        };
-        resp.text
-    } else if matches!(provider, Some(CommitMessageModelProvider::ClaudeCode)) {
-        generate_commit_message_with_claude_code(
-            &cwd,
-            selected_model,
-            &user_prompt,
-        )
-        .await?
-    } else if matches!(provider, Some(CommitMessageModelProvider::AnthropicDirect)) {
-        let mut auth_guard = auth.lock().await;
-        if !auth_guard.is_authenticated() {
-            return Err("Not logged in to Anthropic, please log in from settings"
-                .to_string()
-                .into());
-        }
-        let token = auth_guard
-            .access_token()
-            .await
-            .map_err(|e| format!("Anthropic token failed: {}", e))?;
-        let user_metadata = auth_guard
-            .claude_code_user_metadata()
-            .map_err(|e| format!("Anthropic metadata failed: {}", e))?;
-        let resp = crate::llm::anthropic::stream_chat(
-            &token,
-            selected_model,
-            &user_metadata,
-            &["You are a git commit message generator."],
-            &history,
-            &[],
-            None,
-            None,
-            None,
-            None,
-            |_| {},
-            |_| {},
-            |_, _| {},
-        )
-        .await?;
-        resp.text
-    } else {
-        return Err(format!("Unrecognized model provider: {}", selected_model).into());
-    };
+    let response_text = super::text_generation::generate_text(
+        super::text_generation::TextTask::GitCommit,
+        &cwd,
+        &selected_model,
+        user_prompt,
+        &config,
+        &auth,
+        &api_key_state,
+        &codex,
+    )
+    .await?;
 
     let json_str = response_text.trim();
     let json_str = json_str
@@ -5683,8 +5368,7 @@ pub async fn git_generate_commit_message(
 #[cfg(test)]
 mod commit_message_prompt_tests {
     use super::{
-        classify_commit_message_model_provider, is_low_signal_commit_subject,
-        normalize_commit_description, normalize_commit_title, CommitMessageModelProvider,
+        is_low_signal_commit_subject, normalize_commit_description, normalize_commit_title,
     };
 
     #[test]
@@ -5711,30 +5395,6 @@ mod commit_message_prompt_tests {
             normalize_commit_title("`【项目】Chat`\n- extra"),
             "【项目】Chat"
         );
-    }
-
-    #[test]
-    fn classifies_openai_codex_models_for_commit_generation() {
-        assert_eq!(
-            classify_commit_message_model_provider("openai/gpt-5.4"),
-            Some(CommitMessageModelProvider::OpenAiCodex)
-        );
-    }
-
-    #[test]
-    fn server_commit_models_follow_their_provider_only_in_internal_builds() {
-        let codex = classify_commit_message_model_provider("locus-server/00000000-0000-0000-0000-000000000001/openai/gpt-5.4");
-        let claude = classify_commit_message_model_provider("locus-server/00000000-0000-0000-0000-000000000001/claude_code/claude-opus-5-5");
-        #[cfg(feature = "server-client")]
-        {
-            assert_eq!(codex, Some(CommitMessageModelProvider::OpenAiCodex));
-            assert_eq!(claude, Some(CommitMessageModelProvider::ClaudeCode));
-        }
-        #[cfg(not(feature = "server-client"))]
-        {
-            assert_eq!(codex, None);
-            assert_eq!(claude, None);
-        }
     }
 }
 
