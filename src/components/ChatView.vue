@@ -26,6 +26,7 @@ import ChatTurnNavigationRail from "./chat/ChatTurnNavigationRail.vue";
 import ChatStatusIndicators from "./chat/ChatStatusIndicators.vue";
 import QueuedFollowUpImages from "./chat/QueuedFollowUpImages.vue";
 import RichChatInput from "./chat/RichChatInput.vue";
+import ComposerActions from "./chat/ComposerActions.vue";
 import BackgroundTasksIndicator from "./chat/BackgroundTasksIndicator.vue";
 import { isWorktreeCreationRunning } from "./chat/worktreeCreationJobs";
 import { workspaceGitHead } from "../services/workspaceGitHead";
@@ -4029,6 +4030,17 @@ onUnmounted(() => {
                 {{ t(claudeTransferBusy ? 'chat.input.claudeRestoring' : 'chat.input.claudeRestoreAndSend') }}
               </BaseButton>
             </div>
+          </template>
+          <template v-if="!inputControlsCollapsed && workspaceRef" #footer-end>
+            <ComposerActions
+              :workspace-ref="workspaceRef"
+              :session-id="activeSessionId"
+              :draft-key="composerDraftStateKey"
+              :model="selectedModelId"
+              :text="inputText"
+              :textarea="() => composerPanelRef?.getTextarea() ?? null"
+              :disabled="worktreeBusy || workspaceChanging || claudeTransferBusy"
+            />
           </template>
           <template v-if="!inputControlsCollapsed" #footer-start>
             <ModelEffortSelector

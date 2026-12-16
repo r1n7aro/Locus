@@ -15,6 +15,24 @@ description: 插件的安装、管理与自定义视图面板
 - **View**：在 Locus 中运行的自定义面板，见下文。
 - **项目依赖**：声明插件所需的 Unity Package、程序集或资产，安装时可对照检查。
 
+## 聊天输入栏按钮
+
+桌面版会把 `locus.plugin.json` 中的 `components.composerActions` 按顺序显示在展开的聊天输入栏中，位于发送键前。按钮遵循插件的安装范围，停用插件后消失。
+
+在清单的 `components` 里加入以下字段。每个动作需要插件内唯一的 `id`、名称 `label` 和类型 `kind`，可用 `labelEn` 提供英文名称。
+
+```json
+{
+  "composerActions": [
+    { "id": "dictate", "kind": "voiceTyping", "label": "听写", "labelEn": "Dictate" },
+    { "id": "fix", "kind": "rewrite", "label": "纠错", "labelEn": "Fix typos", "instruction": "Fix typos only." }
+  ]
+}
+```
+
+- `voiceTyping` 仅在 Windows 显示，点击后启动系统在线听写。按 Win+空格切换输入语言。
+- `rewrite` 需要 `instruction`。点击后，当前模型会收到改写指令和选中文字。未选中时会发送整份草稿。结果可撤销，聊天消息不会自动发出。模型调用可能产生费用。请求期间继续编辑或切换会话会丢弃结果。
+
 ## 安装的三种途径
 
 - **`插件 Hub`**：浏览注册表中的插件，支持搜索、`安装`、`更新`、`Star`。`GitHub 登录`用于提高 release 元数据请求额度，并支持私有 GitHub 仓库。

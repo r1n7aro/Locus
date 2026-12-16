@@ -25,6 +25,13 @@ export interface PluginDependencySummary {
   project?: PluginProjectDependency[];
 }
 
+export interface PluginComposerAction {
+  id: string;
+  kind: "voiceTyping" | "rewrite";
+  label: string;
+  labelEn?: string | null;
+}
+
 export interface InstalledPluginSummary {
   id: string;
   name: string;
@@ -39,6 +46,7 @@ export interface InstalledPluginSummary {
   skills: PluginComponentSummary[];
   views: PluginComponentSummary[];
   drawers?: PluginComponentSummary[];
+  composerActions?: PluginComposerAction[];
 }
 
 export interface PluginExportRequest {

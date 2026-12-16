@@ -1759,6 +1759,8 @@ pub fn run() {
             commands::git_merge_semantic_validate,
             commands::git_merge_semantic_apply,
             commands::git_generate_commit_message,
+            commands::composer_voice_typing,
+            commands::composer_rewrite,
             commands::git_commit_action,
             commands::git_branch_action,
             commands::git_stash_action,

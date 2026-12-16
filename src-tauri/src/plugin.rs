@@ -53,6 +53,8 @@ pub struct InstalledPluginSummary {
     pub skills: Vec<PluginComponentSummary>,
     pub views: Vec<PluginComponentSummary>,
     pub drawers: Vec<PluginComponentSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub composer_actions: Vec<ComposerAction>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -142,6 +144,37 @@ pub struct LocusPluginComponents {
     pub views: Vec<RawPluginComponentRef>,
     #[serde(default)]
     pub drawers: Vec<RawPluginComponentRef>,
+    #[serde(default)]
+    pub composer_actions: Vec<ComposerAction>,
+}
+
+/// Declarative only. No plugin scripts run in the chat window.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComposerAction {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub label_en: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub instruction: String,
+}
+
+impl ComposerAction {
+    fn valid(&self) -> bool {
+        !self.id.is_empty()
+            && self.id.len() <= 64
+            && self.id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            && !self.label.trim().is_empty()
+            && self.label.chars().count() <= 64
+            && self.label_en.as_ref().is_none_or(|s| s.chars().count() <= 64)
+            && match self.kind.as_str() {
+                "voiceTyping" => true,
+                "rewrite" => !self.instruction.trim().is_empty() && self.instruction.len() <= 8192,
+                _ => false,
+            }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -360,6 +393,11 @@ fn read_manifest(root: &Path) -> Result<LocusPluginManifest, String> {
         manifest.name = manifest.id.clone();
     }
     manifest.version = manifest.version.trim().to_string();
+    let mut seen = BTreeSet::new();
+    manifest
+        .components
+        .composer_actions
+        .retain(|a| a.valid() && seen.insert(a.id.clone()));
     for dependency in &mut manifest.dependencies.project {
         dependency.kind = dependency.kind.trim().to_string();
         if dependency.kind.is_empty() {
@@ -783,6 +821,7 @@ impl InstalledPlugin {
                 .into_iter()
                 .filter_map(|component| component_summary(self, component))
                 .collect(),
+            composer_actions: self.manifest.components.composer_actions.clone(),
             drawers: component_refs_for_kind(self, "drawers")
                 .into_iter()
                 .filter_map(|component| component_summary(self, component))
