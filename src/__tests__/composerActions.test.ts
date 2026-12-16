@@ -2,6 +2,8 @@
 import { createApp, defineComponent, h, nextTick, reactive } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ComposerActions from "../components/chat/ComposerActions.vue";
+import { useChatPluginActions } from "../components/chat/useChatPluginActions";
+import ReplyJumpButton from "../components/chat/ReplyJumpButton.vue";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(), list: vi.fn(), release: vi.fn(),
@@ -45,7 +47,10 @@ async function mount() {
   el.value = state.text;
   el.addEventListener("input", () => { state.text = el.value; });
   const app = createApp(defineComponent({
-    setup: () => () => h(ComposerActions, { ...state, textarea: () => el }),
+    setup() {
+      const { editorActions } = useChatPluginActions(() => state.workspaceRef);
+      return () => h(ComposerActions, { ...state, actions: editorActions.value, textarea: () => el });
+    },
   }));
   app.mount(host);
   cleanups.push(() => { app.unmount(); host.remove(); el.remove(); });
@@ -62,9 +67,62 @@ beforeEach(() => {
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("composer actions", () => {
+  it("keeps reply navigation outside the editor and follows plugin enablement", async () => {
+    vi.stubGlobal("CSS", { escape: (s: string) => s });
+    const installed = {
+      id: "test-navigation", name: "Test Navigation", enabled: true, scope: "app",
+      composerActions: [{ id: "start", kind: "jumpToReply", label: "回到本次回复开头" }],
+    };
+    mocks.list.mockResolvedValue([installed, plugin]);
+    const el = document.createElement("div");
+    const host = document.createElement("div");
+    el.innerHTML = '<div><div data-render-part-scope="history" data-render-part-kind="text" data-render-part-key="answer"></div></div>';
+    document.body.append(el, host);
+    Object.defineProperty(el, "clientHeight", { value: 500 });
+    el.getBoundingClientRect = () => new DOMRect(0, 100, 600, 500);
+    const reply = el.querySelector<HTMLElement>("[data-render-part-key]")!;
+    reply.getBoundingClientRect = () => new DOMRect(0, 300 - el.scrollTop, 570, 900);
+    const jump = vi.fn((top: number) => { el.scrollTop = top; });
+    const app = createApp(defineComponent({
+      setup() {
+        const { replyAction, editorActions } = useChatPluginActions(() => ({ checkoutId: "a" }));
+        return () => h("div", { "data-editor-count": editorActions.value.length }, [
+          replyAction.value && h(ReplyJumpButton, {
+            action: replyAction.value, scrollElement: el, partKey: "answer", onJump: jump,
+          }),
+        ]);
+      },
+    }));
+    app.mount(host);
+    cleanups.push(() => { app.unmount(); host.remove(); el.remove(); });
+    await flush();
+    const button = () => host.querySelector("button");
+    expect(host.firstElementChild?.getAttribute("data-editor-count")).toBe("2");
+    expect(button()).toBeNull();
+    el.scrollTop = 600;
+    el.dispatchEvent(new Event("scroll"));
+    await flush();
+    expect(button()?.title).toBe("回到本次回复开头");
+    button()!.click();
+    await flush();
+    expect(jump).toHaveBeenCalledWith(184);
+    expect(button()).toBeNull();
+    el.scrollTop = 500;
+    el.dispatchEvent(new Event("scroll"));
+    await flush();
+    expect(button()).not.toBeNull();
+    mocks.list.mockResolvedValue([{ ...installed, enabled: false }, plugin]);
+    await mocks.changed!();
+    await flush();
+    expect(button()).toBeNull();
+    expect(host.firstElementChild?.getAttribute("data-editor-count")).toBe("2");
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
   it("loads only enabled actions and follows plugin events", async () => {
     const { buttons } = await mount();
     expect(buttons().map(b => b.getAttribute("aria-label"))).toEqual(["语音输入", "优化提示词"]);

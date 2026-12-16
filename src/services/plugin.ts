@@ -27,7 +27,7 @@ export interface PluginDependencySummary {
 
 export interface PluginComposerAction {
   id: string;
-  kind: "voiceTyping" | "rewrite";
+  kind: "voiceTyping" | "rewrite" | "jumpToReply";
   label: string;
   labelEn?: string | null;
 }

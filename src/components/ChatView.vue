@@ -27,6 +27,8 @@ import ChatStatusIndicators from "./chat/ChatStatusIndicators.vue";
 import QueuedFollowUpImages from "./chat/QueuedFollowUpImages.vue";
 import RichChatInput from "./chat/RichChatInput.vue";
 import ComposerActions from "./chat/ComposerActions.vue";
+import ReplyJumpButton from "./chat/ReplyJumpButton.vue";
+import { useChatPluginActions } from "./chat/useChatPluginActions";
 import BackgroundTasksIndicator from "./chat/BackgroundTasksIndicator.vue";
 import { isWorktreeCreationRunning } from "./chat/worktreeCreationJobs";
 import { workspaceGitHead } from "../services/workspaceGitHead";
@@ -1602,6 +1604,13 @@ async function restoreClaudeAndSend() {
   await composerPanelRef.value?.send();
 }
 const transcriptRef = ref<InstanceType<typeof ChatTranscript> | null>(null);
+const { editorActions, replyAction } = useChatPluginActions(() => props.workspaceRef);
+const replyStartKey = computed(() => {
+  if (!replyAction.value || !surfacePresented.value || !props.activeSessionId
+    || props.workspaceChanging || pendingRestoreSessionId.value || props.isStreaming
+    || props.isThinking || props.isCompacting || props.pendingQuestion || props.pendingToolConfirms.length) return null;
+  return transcriptRef.value?.getLatestReplyStartKey() ?? null;
+});
 const transcriptScrollElement = computed(() => transcriptRef.value?.getScrollElement() ?? null);
 const turnNavigationRailRef = ref<InstanceType<typeof ChatTurnNavigationRail> | null>(null);
 
@@ -2875,6 +2884,11 @@ function handleTurnNavigationRevealState(active: boolean, messageId: string) {
   }
 }
 
+function jumpToReply(scrollTop: number) {
+  markMessagesUserScrollIntent();
+  setMessagesScrollTop(scrollTop);
+}
+
 function preserveMessagesViewportForUserScroll() {
   cancelSessionRestoreFrame();
   cancelSessionRestoreLayoutStabilization();
@@ -3774,6 +3788,14 @@ onUnmounted(() => {
           @navigate="markMessagesUserScrollIntent"
           @reveal-state="handleTurnNavigationRevealState"
         />
+        <ReplyJumpButton
+          v-if="replyAction && replyStartKey && transcriptScrollElement"
+          :key="sessionSurfaceKey"
+          :action="replyAction"
+          :part-key="replyStartKey"
+          :scroll-element="transcriptScrollElement"
+          @jump="jumpToReply"
+        />
         <div v-if="showWelcomeState" class="chat-empty-overlay">
           <div class="empty-state">
             <div class="empty-icon">L</div>
@@ -4033,6 +4055,7 @@ onUnmounted(() => {
           </template>
           <template v-if="!inputControlsCollapsed && workspaceRef" #footer-end>
             <ComposerActions
+              :actions="editorActions"
               :workspace-ref="workspaceRef"
               :session-id="activeSessionId"
               :draft-key="composerDraftStateKey"

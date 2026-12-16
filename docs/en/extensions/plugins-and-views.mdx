@@ -17,19 +17,21 @@ Plugins package Agent definitions, Rules, Skills, Views, and project dependencie
 
 ## Chat composer buttons
 
-The expanded desktop chat composer displays `components.composerActions` from `locus.plugin.json` before the Send button in manifest order. Buttons follow the plugin scope and disappear when you disable the plugin.
+Declare desktop chat buttons in `components.composerActions` in `locus.plugin.json`. Voice typing and rewrite buttons appear before Send in the expanded composer in manifest order. Reply navigation appears in the lower-right corner of the transcript. Buttons follow the plugin scope and disappear when you disable the plugin.
 
 Add the following field to `components`. Each entry requires an `id` unique within the plugin, a `label` and a `kind`. Use `labelEn` for an optional English label.
 
 ```json
 {
   "composerActions": [
+    { "id": "reply-start", "kind": "jumpToReply", "label": "回到本次回复开头", "labelEn": "Jump to reply start" },
     { "id": "dictate", "kind": "voiceTyping", "label": "听写", "labelEn": "Dictate" },
     { "id": "fix", "kind": "rewrite", "label": "纠错", "labelEn": "Fix typos", "instruction": "Fix typos only." }
   ]
 }
 ```
 
+- `jumpToReply` appears when the latest reply has finished and its first lines are above the viewport. Click to jump past tool calls to the start of the final reply. If multiple plugins declare this action, only the first appears.
 - `voiceTyping` appears only on Windows and starts online voice typing. Switch input languages with Win+Space.
 - `rewrite` requires an `instruction`. Clicking the button sends the instruction and the selection to the current model. With no selection, it sends the entire draft. You can undo the edit. The chat message stays unsent. Provider charges may apply. Editing or switching sessions while a request is pending discards the result.
 

@@ -170,7 +170,7 @@ impl ComposerAction {
             && self.label.chars().count() <= 64
             && self.label_en.as_ref().is_none_or(|s| s.chars().count() <= 64)
             && match self.kind.as_str() {
-                "voiceTyping" => true,
+                "voiceTyping" | "jumpToReply" => true,
                 "rewrite" => !self.instruction.trim().is_empty() && self.instruction.len() <= 8192,
                 _ => false,
             }

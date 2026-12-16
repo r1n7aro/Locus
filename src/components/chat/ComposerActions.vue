@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { locale, t } from "../../i18n";
 import { ipcInvoke } from "../../services/ipc";
-import { getLocusRuntime } from "../../services/locusRuntime";
-import { pluginListInstalled, type PluginComposerAction, type PluginInstallScope } from "../../services/plugin";
+import type { ChatPluginAction as Action } from "./useChatPluginActions";
 import type { WorkspaceRef } from "../../services/project";
 
 const props = defineProps<{
+  actions: Action[];
   workspaceRef: WorkspaceRef;
   sessionId: string | null;
   draftKey?: string;
@@ -16,26 +16,11 @@ const props = defineProps<{
   disabled?: boolean;
 }>();
 
-type Action = PluginComposerAction & {
-  pluginId: string;
-  pluginName: string;
-  scope: PluginInstallScope;
-  key: string;
-};
-
-const actions = shallowRef<Action[]>([]);
 const pending = ref("");
 const notice = ref("");
 const undo = shallowRef<{ before: string; after: string; start: number; end: number } | null>(null);
 let revision = 0;
-let listing = 0;
-let disposed = false;
-let unsub: (() => void) | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
-const runtime = getLocusRuntime();
-const workspaceKey = computed(() => JSON.stringify([
-  props.workspaceRef.checkoutId, props.workspaceRef.expectedGeneration, props.workspaceRef.expectedMaterializationEpoch,
-]));
 const supported = computed(() => /^(openai\/|openrouter\/|claude_code\/|locus-server\/|[^/]+$)/.test(props.model));
 
 function message(text = "") {
@@ -51,41 +36,7 @@ function reset() {
   message();
 }
 
-async function reload() {
-  const id = ++listing;
-  reset();
-  actions.value = [];
-  if (runtime.kind !== "tauri") return;
-  try {
-    const plugins = await pluginListInstalled(props.workspaceRef);
-    if (disposed || listing !== id) return;
-    const next: Action[] = [];
-    for (const plugin of plugins) {
-      if (!plugin.enabled) continue;
-      for (const item of plugin.composerActions ?? []) {
-        if (item.kind !== "rewrite" && !(item.kind === "voiceTyping" && /Windows/i.test(navigator.userAgent))) continue;
-        next.push({ ...item, scope: plugin.scope, pluginId: plugin.id, pluginName: plugin.name,
-          key: [plugin.scope, plugin.id, item.id].join("/") });
-      }
-    }
-    actions.value = next;
-  } catch (error) {
-    if (!disposed && listing === id) console.warn("[composer] plugin list unavailable", error);
-  }
-}
-
-onMounted(async () => {
-  void reload();
-  if (runtime.kind !== "tauri") return;
-  try {
-    const release = await runtime.subscribe("plugins-changed", reload);
-    if (disposed) release();
-    else unsub = release;
-  } catch (error) {
-    console.warn("[composer] plugin events unavailable", error);
-  }
-});
-watch(workspaceKey, reload, { flush: "sync" });
+watch(() => props.actions, reset, { flush: "sync" });
 watch([() => props.sessionId, () => props.draftKey, () => props.model, () => props.disabled], reset, { flush: "sync" });
 watch(() => props.text, text => {
   if (undo.value?.after !== text) undo.value = null;
@@ -94,11 +45,7 @@ watch(() => props.text, text => {
     if (text) message(t("chat.composerAction.changed"));
   }
 }, { flush: "sync" });
-onBeforeUnmount(() => {
-  disposed = true;
-  unsub?.();
-  reset();
-});
+onBeforeUnmount(reset);
 
 function label(action: Action) {
   return locale.value === "en" && action.labelEn ? action.labelEn : action.label;
