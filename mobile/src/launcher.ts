@@ -17,7 +17,9 @@ const text = {
   title: "Locus Remote",
   subtitle: zh ? "在手机上查看和继续电脑上的 Locus 会话" : "Continue your Locus sessions from your phone",
   desktops: zh ? "已配对的电脑" : "Paired computers",
-  empty: zh ? "还没有配对的电脑。在电脑上打开 Locus →设置→远程访问，点击「配对新设备」。" : "No paired computers yet. In Locus on your computer, open Settings → Remote Access and click “Pair a device”.",
+  empty: zh
+    ? "让手机和电脑连到同一局域网。在电脑的 Locus → 设置 → 远程访问中开启服务，打开对应的网卡。看到「监听中」后点「配对新设备」，再点下方的「扫码配对」。"
+    : "Connect both devices to the same local network. On your computer, open Locus → Settings → Remote Access and enable remote access. Turn on the matching adapter. Once it says “Listening”, click “Pair a device”, then tap “Scan to pair” below.",
   scan: zh ? "扫码配对" : "Scan to pair",
   enterCode: zh ? "输入配对码" : "Enter a pairing code",
   deviceName: zh ? "这台手机的名称" : "Name of this phone",
@@ -33,7 +35,7 @@ const text = {
   pairing: zh ? "正在配对，请在电脑上点击「允许」…" : "Pairing. Click “Allow” on the computer…",
   lastAddress: zh ? "上次连接：" : "Last used: ",
   cameraDenied: zh ? "需要相机权限才能扫码，请在系统设置中允许。" : "Camera access is needed to scan. Allow it in system settings.",
-  scanUnavailable: zh ? "这台设备不支持扫码，请输入配对码。" : "Scanning is not available here. Enter a pairing code instead.",
+  scanUnavailable: zh ? "无法扫码。直连需要扫码配对，只有使用有效 HTTPS 证书的主机名才能输入配对码。" : "Scanning is unavailable. Direct connections require a QR scan. Pairing codes work only with a hostname that has a valid HTTPS certificate.",
 };
 
 function format(template: string, ...args: string[]): string {
