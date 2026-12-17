@@ -59,6 +59,7 @@ import { openImageLightbox } from "./ui/imageLightboxService";
 import type { Citation } from "../types";
 import type { WorkspaceRef } from "../services/project";
 import { isRemoteClient } from "../services/remoteClient";
+import { mediaPoster } from "../mobile/media";
 import type { UnityObjectPreviewInput, UnityObjectPreviewLevel } from "./unity-preview";
 import { startWorkbenchReferenceInternalDrag } from "./workbench/workbenchReferenceDrag";
 
@@ -521,6 +522,7 @@ function refreshMarkdownEnhancements() {
 interface ResolvedMarkdownImage {
   url: string;
   displayPath: string;
+  animatedPoster?: boolean;
 }
 
 const markdownImageCache = new Map<string, ResolvedMarkdownImage>();
@@ -539,6 +541,11 @@ function applyResolvedMarkdownImage(
   source: string,
   resolved: ResolvedMarkdownImage,
 ) {
+  if (isRemoteClient()) {
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.closest("[data-md-image-frame]")?.toggleAttribute("data-gif-poster", !!resolved.animatedPoster);
+  }
   image.src = resolved.url;
   image.dataset.mdImageResolvedFor = source;
   if (resolved.displayPath) {
@@ -578,8 +585,10 @@ async function resolveMarkdownImages() {
     try {
       if (!workspaceRef) throw new Error("Workspace scope is required for relative Markdown images");
       const preview = await resolveMarkdownImage(workspaceRef, source, contentPath);
+      const poster = isRemoteClient() ? mediaPoster(preview.url, preview.byteSize, preview.mimeType) : null;
       const resolved = {
-        url: preview.url,
+        url: poster ?? preview.url,
+        animatedPoster: !!poster && preview.mimeType === "image/gif",
         displayPath: preview.displayPath || source,
       };
       if (
@@ -837,7 +846,7 @@ function handleMarkdownContentActivation(event: MouseEvent) {
 
   event.preventDefault();
   event.stopPropagation();
-  const src = image.currentSrc || image.src;
+  const src = isRemoteClient() ? image.src : image.currentSrc || image.src;
   // Hosts with their own viewer (Chat, mobile) take the image; documents float it in place.
   if (instance?.vnode.props?.onOpenImage) emit("openImage", src);
   else openImageLightbox({ src, alt: image.alt, originRect: image.getBoundingClientRect() });

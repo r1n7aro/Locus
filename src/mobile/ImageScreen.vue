@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { t } from "../i18n";
+import MediaPreview from "./MediaPreview.vue";
 
 // Full-screen image with pinch zoom, pan and double-tap zoom.
 defineProps<{ src: string; title: string }>();
@@ -14,7 +15,6 @@ const DOUBLE_TAP_SCALE = 2.5;
 const stageRef = ref<HTMLElement | null>(null);
 const scale = ref(1);
 const offset = ref({ x: 0, y: 0 });
-const failed = ref(false);
 
 type Point = { x: number; y: number };
 const pointers = new Map<number, Point>();
@@ -155,16 +155,7 @@ function reset() {
       @pointerup="onPointerUp"
       @pointercancel="onPointerCancel"
     >
-      <div v-if="failed" class="m-placeholder">{{ t("mobile.image.failed") }}</div>
-      <img
-        v-else
-        class="m-image-stage-img"
-        :src="src"
-        :alt="title"
-        :style="{ transform }"
-        draggable="false"
-        @error="failed = true"
-      >
+      <MediaPreview fullscreen kind="image" :src="src" :title="title" :transform="transform" />
     </div>
   </section>
 </template>

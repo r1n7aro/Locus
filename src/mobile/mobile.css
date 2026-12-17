@@ -890,6 +890,23 @@ body {
   background: transparent;
 }
 
+.markdown-body [data-gif-poster] {
+  position: relative;
+}
+
+.markdown-body [data-gif-poster]::after {
+  content: "▶  GIF";
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 70%);
+  color: white;
+  font-size: 12px;
+  pointer-events: none;
+}
+
 .m-toast {
   position: fixed;
   z-index: 30;

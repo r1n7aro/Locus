@@ -253,10 +253,12 @@ export function projectExplorerWriteFile(
 export function workspaceFilePreview(
   filePath: string,
   workspaceRef: WorkspaceRef,
+  options?: { preferMedia?: boolean },
 ): Promise<ProjectExplorerFilePreview> {
   return ipcInvoke<ProjectExplorerFilePreview>("workspace_file_preview", {
     filePath,
     workspaceRef,
+    ...options,
   });
 }
 

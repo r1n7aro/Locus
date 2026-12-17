@@ -679,7 +679,9 @@ fn ensure_revision_path_authorized(
 
 fn mime_for_extension(extension: &str) -> &'static str {
     match extension {
-        "png" => "image/png",
+        "png" | "apng" => "image/png",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
@@ -690,7 +692,8 @@ fn mime_for_extension(extension: &str) -> &'static str {
         "wav" => "audio/wav",
         "ogg" => "audio/ogg",
         "flac" => "audio/flac",
-        "mp4" => "video/mp4",
+        "mp4" | "m4v" => "video/mp4",
+        "m4a" => "audio/mp4",
         "webm" => "video/webm",
         "mov" => "video/quicktime",
         "glb" => "model/gltf-binary",
@@ -808,6 +811,16 @@ fn build_file_preview(
     canonical: &Path,
     blobs: Option<&BinaryCache>,
 ) -> Result<ProjectExplorerFilePreview, AppError> {
+    build_preview_for_viewer(registry, project_id, canonical, blobs, false)
+}
+
+fn build_preview_for_viewer(
+    registry: &ProjectRegistry,
+    project_id: &ProjectId,
+    canonical: &Path,
+    blobs: Option<&BinaryCache>,
+    prefer_media: bool,
+) -> Result<ProjectExplorerFilePreview, AppError> {
     let metadata = std::fs::metadata(canonical).map_err(|error| {
         AppError::new(
             "workspace.explorer_file_metadata_failed",
@@ -828,7 +841,10 @@ fn build_file_preview(
         .to_ascii_lowercase();
     // PDFs open in the reader inside Unity folders too: Unity imports them as
     // a plain DefaultAsset with nothing to inspect.
-    if !is_text_extension(&extension) && extension != "pdf" {
+    let mime_type = mime_for_extension(&extension).to_string();
+    // Phones have no Unity inspector. Keep ordinary media playable inside Assets/.
+    let native_media = prefer_media && matches!(mime_type.split_once('/'), Some(("image" | "audio" | "video", _)));
+    if !native_media && !is_text_extension(&extension) && extension != "pdf" {
         if let Some((checkout_id, workspace_generation, materialization_epoch, relative_path)) =
             unity_workspace_binding(registry, project_id, canonical)
         {
@@ -854,7 +870,6 @@ fn build_file_preview(
         }
     }
 
-    let mime_type = mime_for_extension(&extension).to_string();
     // The viewer element fetches the bytes from the binary cache by URL; they
     // never travel through the IPC reply.
     let blob_kind = if is_model_preview_extension(&extension) {
@@ -1163,12 +1178,15 @@ fn resolve_workspace_file_candidate(
 pub async fn workspace_file_preview(
     file_path: String,
     workspace_ref: WorkspaceRef,
+    prefer_media: Option<bool>,
     registry: State<'_, Arc<ProjectRegistry>>,
     binary_cache: State<'_, Arc<BinaryCache>>,
 ) -> Result<ProjectExplorerFilePreview, AppError> {
     let (_scope, project_id, canonical) =
         resolve_openable_workspace_file(&workspace_ref, &file_path, registry.inner().as_ref())?;
-    build_file_preview(registry.inner().as_ref(), &project_id, &canonical, Some(binary_cache.inner()))
+    build_preview_for_viewer(
+        registry.inner().as_ref(), &project_id, &canonical, Some(binary_cache.inner()), prefer_media.unwrap_or(false),
+    )
 }
 
 /// Releases the model bytes a preview put in the binary cache once its viewer
