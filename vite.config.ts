@@ -84,12 +84,16 @@ export default defineConfig(async () => ({
           ) {
             return "markdown-editor";
           }
+          // The mobile home screen needs Vue, but not the desktop SFC compiler
+          // or Markdown renderer. Each chunk crosses the phone's TLS proxy.
+          if (normalizedId.includes("/node_modules/@vue/compiler-sfc/")) return "vue-sfc";
+          if (normalizedId.includes("/node_modules/highlight.js/") || normalizedId.includes("/node_modules/marked/")) {
+            return "markdown-renderer";
+          }
           if (
             normalizedId.includes("/node_modules/vue/")
             || normalizedId.includes("/node_modules/@vue/")
             || normalizedId.includes("/node_modules/pinia/")
-            || normalizedId.includes("/node_modules/marked/")
-            || normalizedId.includes("/node_modules/highlight.js/")
           ) {
             return "vendor";
           }

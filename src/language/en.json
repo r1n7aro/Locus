@@ -4988,6 +4988,7 @@
   "remoteAccess.security.resetConfirm": "Resetting the certificate revokes every paired device; they must scan a new code. Continue?",
   "mobile.common.back": "Back",
   "mobile.common.loading": "Loading…",
+  "mobile.common.loadFailed": "Page failed to load. Check your connection to the computer, then go back and try again.",
   "mobile.common.more": "More",
   "mobile.common.refresh": "Refresh",
   "mobile.common.remove": "Remove",

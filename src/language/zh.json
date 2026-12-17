@@ -4988,6 +4988,7 @@
   "remoteAccess.security.resetConfirm": "重置证书会撤销所有已配对设备，它们需要重新扫码配对。继续？",
   "mobile.common.back": "返回",
   "mobile.common.loading": "加载中…",
+  "mobile.common.loadFailed": "页面未能加载，请检查与电脑的连接后返回重试。",
   "mobile.common.more": "更多",
   "mobile.common.refresh": "刷新",
   "mobile.common.remove": "移除",

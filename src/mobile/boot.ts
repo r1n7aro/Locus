@@ -37,4 +37,10 @@ function showBootFailure(error: unknown) {
   root.replaceChildren(box);
 }
 
+const loading = document.querySelector("#mobile-boot [role=status]");
+if (loading) {
+  loading.textContent = navigator.language.toLowerCase().startsWith("zh")
+    ? "正在从电脑加载页面，首次连接可能需要一些时间…"
+    : "Loading from your computer. The first connection may take a while…";
+}
 import("./main").catch(showBootFailure);

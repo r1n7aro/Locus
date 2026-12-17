@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component } from "vue";
 import type { WorkspaceRef } from "../services/project";
 import type { RemoteReference } from "../services/remoteClient";
 import {
@@ -12,12 +12,10 @@ import { useNotificationStore } from "../stores/notification";
 import type { KnowledgeDocumentType, SessionSummary } from "../types";
 import { t } from "../i18n";
 import type { AppBridge, ConnectionStatus } from "./bridge";
-import DocumentScreen from "./DocumentScreen.vue";
 import FilesScreen from "./FilesScreen.vue";
 import HomeScreen from "./HomeScreen.vue";
 import ImageScreen from "./ImageScreen.vue";
 import KnowledgeScreen from "./KnowledgeScreen.vue";
-import SessionScreen from "./SessionScreen.vue";
 import { checkoutRoot, findListedSession, listedSessionsRevision } from "./api";
 import { onWorkspaceEvent } from "./events";
 import { loadModelCatalog } from "./models";
@@ -25,6 +23,22 @@ import { relativeToRoot } from "./references";
 import { baseName, type MobileRoute } from "./routes";
 
 const props = defineProps<{ bridge: AppBridge }>();
+
+// Fetch chat and Markdown renderers through the phone's proxy only when needed.
+function lazyScreen<T extends Component>(loader: () => Promise<{ default: T }>) {
+  return defineAsyncComponent<T>({
+    loader,
+    delay: 0,
+    loadingComponent: () => h("div", { class: "m-placeholder", role: "status" }, t("mobile.common.loading")),
+    errorComponent: () => h("div", { class: "m-placeholder", role: "alert" }, [
+      h("p", t("mobile.common.loadFailed")),
+      h("button", { class: "m-text-button", onClick: back }, t("mobile.common.back")),
+    ]),
+  });
+}
+
+const SessionScreen = lazyScreen(() => import("./SessionScreen.vue"));
+const DocumentScreen = lazyScreen(() => import("./DocumentScreen.vue"));
 
 const status = ref<ConnectionStatus>({ state: "connecting", desktopName: "", deviceName: "" });
 const fullControl = ref(false);
