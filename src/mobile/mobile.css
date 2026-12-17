@@ -526,6 +526,15 @@ body {
   margin-left: auto;
 }
 
+/* The selector is teleported to the mobile document body. */
+.model-effort-dropdown .model-effort-section-header .model-effort-section-label {
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text-color);
+  opacity: 1;
+}
+
 /* Finger-sized status buttons. Their hover labels would stay up after a tap
    on a touch screen; the popover shows the same text. */
 .m-session .m-composer-status .chat-status-icon-btn,

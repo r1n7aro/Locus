@@ -5060,6 +5060,7 @@
   "mobile.session.confirmOnDesktop": "Confirm this on the computer, or allow full control for this device in the computer's settings.",
   "mobile.session.knowledgeChange": "Knowledge change",
   "mobile.session.noModel": "No default model is set on the computer; choose one there first.",
+  "mobile.session.catalogIncomplete": "Some models could not be synced. Reopen the list to retry.",
   "mobile.session.workspaceClosed": "The project is not open on the computer, so a new session cannot start.",
   "mobile.home.unreadCount": "{0} unread sessions",
   "mobile.session.attachImage": "Add images",

@@ -5060,6 +5060,7 @@
   "mobile.session.confirmOnDesktop": "这个操作需要在电脑上确认，或在电脑设置中为本设备开启「完全控制」。",
   "mobile.session.knowledgeChange": "知识库修改",
   "mobile.session.noModel": "电脑上没有设置默认模型，请先在电脑上选择模型。",
+  "mobile.session.catalogIncomplete": "模型列表未同步完整，请重新打开列表重试。",
   "mobile.session.workspaceClosed": "项目未在电脑上打开，无法新建会话。",
   "mobile.home.unreadCount": "{0} 个未读会话",
   "mobile.session.attachImage": "添加图片",

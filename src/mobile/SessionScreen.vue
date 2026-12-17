@@ -38,7 +38,7 @@ import type {
 import { t } from "../i18n";
 import { checkoutDescriptor } from "./api";
 import { prepareImageAttachment } from "./images";
-import { loadModelCatalog } from "./models";
+import { catalogIncomplete, catalogLoading, loadModelCatalog } from "./models";
 import { referenceFromElement } from "./references";
 
 const props = defineProps<{
@@ -207,7 +207,11 @@ async function loadAgentCatalog() {
 
 watch(() => props.workspaceRef?.checkoutId, () => void loadAgentCatalog(), { immediate: true });
 
-const modelCatalogReady = loadModelCatalog().catch(() => {});
+void loadModelCatalog();
+const catalogMessage = computed(() => {
+  if (catalogLoading.value) return modelStore.availableModels.length ? "" : t("mobile.common.loading");
+  return catalogIncomplete.value ? t("mobile.session.catalogIncomplete") : "";
+});
 
 const isClaudeCode = computed(() => selectedModelId.value.startsWith("claude_code/"));
 const notice = computed(() => launchError.value || statusError.value || errorMessage.value);
@@ -345,9 +349,9 @@ async function beforeSend(): Promise<boolean> {
   launchError.value = null;
   statusError.value = null;
   // Sent right after opening the page: the default model may still be loading.
-  if (!selectedModelId.value) await modelCatalogReady;
+  if (!selectedModelId.value) await loadModelCatalog();
   if (!selectedModelId.value) {
-    launchError.value = t("mobile.session.noModel");
+    launchError.value = t(catalogIncomplete.value ? "mobile.session.catalogIncomplete" : "mobile.session.noModel");
     return false;
   }
   if (!props.sessionId && !props.workspaceRef) {
@@ -829,6 +833,8 @@ async function loadOlder() {
           :selected-agent-id="selectedAgentId"
           :agent-locked="false"
           :models="modelStore.availableModels"
+          :catalog-message="catalogMessage"
+          @open="loadModelCatalog({ pickerOpened: true })"
           :selected-id="selectedModelId"
           :effort="effort"
           :efforts="efforts"
