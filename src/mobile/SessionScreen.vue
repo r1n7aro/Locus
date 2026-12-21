@@ -48,12 +48,15 @@ const props = defineProps<{
   title: string;
   canApproveTools: boolean;
   connected: boolean;
+  refreshToken: number;
   /** The screen is on top of the navigation stack (others stay mounted). */
   active: boolean;
 }>();
 
 const emit = defineEmits<{
   back: [];
+  subscription: [];
+  refresh: [];
   sessionCreated: [sessionId: string];
   openImage: [src: string];
   /** A fork of this session was created. */
@@ -169,6 +172,14 @@ const {
   sessionHistoryLoading,
 } = chat;
 
+// A hidden session catches up when it becomes visible again.
+let lastRefresh = props.refreshToken;
+watch(() => [props.active, props.connected, props.refreshToken] as const, ([active, connected, token]) => {
+  if (!active || !connected || lastRefresh === token) return;
+  lastRefresh = token;
+  void chat.refreshSession();
+});
+
 // The loaded session (and every launch) reports what it runs with.
 watch(
   [chat.sessionAgentId, chat.sessionModelId, chat.sessionEffort, chat.sessionFastMode, chat.sessionMultiAgentEnabled] as const,
@@ -215,6 +226,10 @@ const catalogMessage = computed(() => {
 
 const isClaudeCode = computed(() => selectedModelId.value.startsWith("claude_code/"));
 const notice = computed(() => launchError.value || statusError.value || errorMessage.value);
+// Pick up validation failures immediately after a failed turn.
+watch(errorMessage, (error) => {
+  if (error && props.connected && props.active) void loadModelCatalog({ pickerOpened: true });
+});
 const selectorAgents = computed(() => (
   displaySettings.showAgentSelector && agents.value.length > 0 ? agents.value : undefined
 ));
@@ -683,6 +698,10 @@ async function loadOlder() {
         <span class="m-topbar-title">{{ title || t("mobile.session.untitled") }}</span>
         <span v-if="isStreaming" class="m-topbar-sub m-running">{{ t("mobile.session.running") }}</span>
       </div>
+      <button type="button" class="m-text-button" @click="emit('subscription')">{{ t("mobile.subscription.title") }}</button>
+      <button class="m-icon-button" type="button" :aria-label="t('mobile.common.refresh')" @click="emit('refresh')">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" /></svg>
+      </button>
     </header>
 
     <div

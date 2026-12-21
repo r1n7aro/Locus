@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot, watch, Notify};
+use tokio::sync::{mpsc, oneshot, watch, Notify, Semaphore};
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -30,12 +30,24 @@ use crate::tls;
 const TCP_TIMEOUT: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(8);
 const PING_INTERVAL: Duration = Duration::from_secs(25);
+const WAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const SILENCE_LIMIT: Duration = Duration::from_secs(75);
 const CALL_TIMEOUT: Duration = Duration::from_secs(130);
 const WAIT_FOR_LINK: Duration = Duration::from_secs(15);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+// The desktop accepts eight concurrent RPCs. Leave two slots for the
+// interests and file-watch requests replayed outside call() on reconnect.
+const CALL_SLOTS: usize = 6;
 
 type Socket = WebSocketStream<TlsStream<TcpStream>>;
+
+// A blocked write must not prevent the loop from handling a wake or a timeout.
+async fn send_text(sink: &mut futures_util::stream::SplitSink<Socket, Message>, text: String) -> bool {
+    matches!(
+        tokio::time::timeout(WAKE_TIMEOUT, sink.send(Message::Text(text.into()))).await,
+        Ok(Ok(()))
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +79,8 @@ fn failure(code: &str, message: impl Into<String>) -> RpcError {
 struct Incoming<'a> {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default)]
+    nonce: Option<u64>,
     #[serde(default)]
     id: Option<u64>,
     #[serde(default)]
@@ -114,6 +128,7 @@ pub struct Connection {
     outgoing: Mutex<Option<mpsc::Sender<String>>>,
     active: Mutex<Option<Arc<ActiveLink>>>,
     pending: Mutex<HashMap<u64, oneshot::Sender<RpcOutcome>>>,
+    calls: Semaphore,
     next_id: AtomicU64,
     /// Delivers JSON messages to the page; returns false once the page is gone.
     subscriber: Mutex<Option<Box<dyn Fn(String) -> bool + Send + Sync>>>,
@@ -159,6 +174,7 @@ impl Connection {
             outgoing: Mutex::new(None),
             active: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
+            calls: Semaphore::new(CALL_SLOTS),
             next_id: AtomicU64::new(1),
             subscriber: Mutex::new(None),
             interests: Mutex::new(None),
@@ -175,7 +191,7 @@ impl Connection {
     }
 
     pub fn stop(&self) {
-        let _ = self.stop.send(true);
+        self.stop.send_replace(true);
         lock(&self.subscriber).take();
     }
 
@@ -243,6 +259,13 @@ impl Connection {
             }
         }
         let sender = self.wait_for_link().await?;
+        // A foreground refresh requests projects, models, and the visible
+        // transcript simultaneously. Queue the burst instead of losing reads
+        // to "busy", and never replay queued actions onto a different link.
+        let _permit = tokio::time::timeout(WAIT_FOR_LINK, self.calls.acquire())
+            .await
+            .map_err(|_| failure(error_codes::BUSY, "请求过多，请稍后重试"))?
+            .map_err(|_| failure("closed", "与电脑的连接已关闭"))?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let frame = serde_json::to_string(&ClientFrame::Request { id, method: method.to_string(), params })
             .map_err(|error| failure(error_codes::INVALID_PARAMS, error.to_string()))?;
@@ -318,7 +341,15 @@ impl Connection {
                 let error = self.status().error;
                 self.set_state(retry_state, error);
             }
-            match self.connect_any().await {
+            let result = tokio::select! {
+                result = self.connect_any() => result,
+                _ = stop.changed() => break,
+                _ = self.wake.notified() => {
+                    failures = 0;
+                    continue;
+                }
+            };
+            match result {
                 Ok((socket, address)) => {
                     failures = 0;
                     match self.serve(socket, address, connected_before, &mut stop).await {
@@ -458,7 +489,7 @@ impl Connection {
             let id = self.next_id.fetch_add(1, Ordering::Relaxed);
             let frame = ClientFrame::Request { id, method: method.into(), params };
             if let Ok(text) = serde_json::to_string(&frame) {
-                if sink.send(Message::Text(text.into())).await.is_err() {
+                if !send_text(&mut sink, text).await {
                     return Ended::Lost;
                 }
             }
@@ -476,14 +507,31 @@ impl Connection {
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_heard = Instant::now();
         let mut nonce = 0u64;
+        let mut probing = None;
+        let deadline = tokio::time::sleep(WAKE_TIMEOUT);
+        tokio::pin!(deadline);
         let ended = loop {
             tokio::select! {
                 _ = stop.changed() => {
-                    let _ = sink.send(Message::Close(None)).await;
+                    let _ = tokio::time::timeout(WAKE_TIMEOUT, sink.send(Message::Close(None))).await;
                     break Ended::Stopped;
                 }
+                // Android can leave a socket half-open across sleep or a network
+                // switch. Only a reply to this probe proves both directions work.
+                _ = self.wake.notified() => {
+                    if probing.is_some() { continue; }
+                    nonce += 1;
+                    probing = Some(nonce);
+                    ping.reset();
+                    deadline.as_mut().reset(tokio::time::Instant::now() + WAKE_TIMEOUT);
+                    let text = serde_json::to_string(&ClientFrame::Ping { nonce }).unwrap();
+                    if !send_text(&mut sink, text).await {
+                        break Ended::Lost;
+                    }
+                }
+                _ = &mut deadline, if probing.is_some() => break Ended::Lost,
                 Some(text) = queue.recv() => {
-                    if sink.send(Message::Text(text.into())).await.is_err() {
+                    if !send_text(&mut sink, text).await {
                         break Ended::Lost;
                     }
                 }
@@ -493,7 +541,7 @@ impl Connection {
                     }
                     nonce += 1;
                     if let Ok(text) = serde_json::to_string(&ClientFrame::Ping { nonce }) {
-                        if sink.send(Message::Text(text.into())).await.is_err() {
+                        if !send_text(&mut sink, text).await {
                             break Ended::Lost;
                         }
                     }
@@ -501,7 +549,7 @@ impl Connection {
                 message = stream.next() => match message {
                     Some(Ok(Message::Text(text))) => {
                         last_heard = Instant::now();
-                        if let Some(ended) = self.handle_frame(text.as_str()) {
+                        if let Some(ended) = self.handle_frame(text.as_str(), &mut probing) {
                             break ended;
                         }
                     }
@@ -517,11 +565,15 @@ impl Connection {
         ended
     }
 
-    fn handle_frame(&self, text: &str) -> Option<Ended> {
+    fn handle_frame(&self, text: &str, probing: &mut Option<u64>) -> Option<Ended> {
         let Ok(frame) = serde_json::from_str::<Incoming<'_>>(text) else {
             return None;
         };
         match frame.kind.as_str() {
+            "pong" if probing.is_some() && *probing == frame.nonce => {
+                *probing = None;
+                self.push(r#"{"kind":"resync","reason":"foreground"}"#.to_string());
+            }
             "response" => {
                 let id = frame.id?;
                 let reply = lock(&self.pending).remove(&id)?;
@@ -565,6 +617,56 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_matching_wake_reply_requests_a_single_refresh() {
+        let connection = Connection::new(
+            "desktop".into(), "pc".into(), "phone".into(), vec![], String::new(),
+            Zeroizing::new(String::new()), |_| {},
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        connection.subscribe(move |message| tx.send(message).is_ok());
+        rx.try_recv().unwrap(); // Initial status
+        let mut probe = Some(7);
+        connection.handle_frame(r#"{"type":"pong","nonce":6}"#, &mut probe);
+        assert_eq!(probe, Some(7));
+        assert!(rx.try_recv().is_err());
+        for _ in 0..2 {
+            connection.handle_frame(r#"{"type":"pong","nonce":7}"#, &mut probe);
+        }
+        assert_eq!(probe, None);
+        assert_eq!(rx.try_recv().unwrap(), r#"{"kind":"resync","reason":"foreground"}"#);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn foreground_burst_waits_for_a_free_desktop_slot() {
+        use std::future::Future;
+        use std::task::{Context, Waker};
+
+        let connection = Connection::new(
+            "desktop".into(), "pc".into(), "phone".into(), vec![], String::new(),
+            Zeroizing::new(String::new()), |_| {},
+        );
+        let (sender, mut queue) = mpsc::channel(32);
+        *lock(&connection.outgoing) = Some(sender);
+        let requests = (0..=CALL_SLOTS).map(|_| connection.call(methods::LOAD_SESSION_VIEW, Value::Null));
+        let mut all = Box::pin(futures_util::future::join_all(requests));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(all.as_mut().poll(&mut context).is_pending());
+        assert_eq!(queue.len(), CALL_SLOTS);
+        let mut frames = Vec::new();
+        while let Ok(text) = queue.try_recv() { frames.push(text); }
+        for text in frames {
+            let id = serde_json::from_str::<Value>(&text).unwrap()["id"].clone();
+            connection.handle_frame(&format!(r#"{{"type":"response","id":{id},"ok":true}}"#), &mut None);
+        }
+        assert!(all.as_mut().poll(&mut context).is_pending());
+        assert_eq!(queue.len(), 1);
+        connection.fail_pending();
+        let results = all.await;
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), CALL_SLOTS);
+    }
 
     #[test]
     fn incoming_frames_keep_payloads_raw() {

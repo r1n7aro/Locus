@@ -65,6 +65,7 @@ export interface AppBridge {
   runtime: LocusRuntime;
   transport: RemoteClientTransport;
   status(): Promise<ConnectionStatus>;
+  wake(): void;
   onStatus(listener: (status: ConnectionStatus) => void): () => void;
   /** Events were dropped (queue overflow or reconnect): reload visible state. */
   onResync(listener: (reason: string) => void): () => void;
@@ -98,7 +99,7 @@ export async function connectAppBridge(): Promise<AppBridge> {
     }
   };
 
-  const channel = new Channel<BridgeMessage>((message) => {
+  const receive = (message: BridgeMessage) => {
     if (disposed) return;
     switch (message.kind) {
       case "event":
@@ -119,16 +120,45 @@ export async function connectAppBridge(): Promise<AppBridge> {
         });
         break;
     }
-  });
-  await invoke("remote_subscribe", { onMessage: channel });
+  };
+  let activeChannel: Channel<BridgeMessage> | undefined;
+  const subscribe = async () => {
+    const previous = activeChannel;
+    const channel: Channel<BridgeMessage> = new Channel((message) => {
+      if (channel === activeChannel) receive(message);
+    });
+    activeChannel = channel;
+    try {
+      await invoke("remote_subscribe", { onMessage: channel });
+    } catch (error) {
+      activeChannel = previous;
+      throw error;
+    }
+  };
+  await subscribe();
 
   // Android suspends sockets in the background; reconnect right away on
   // return instead of waiting out the reconnect backoff.
-  const onVisibilityChange = () => {
-    if (document.visibilityState === "visible") void invoke("remote_wake").catch(() => {});
+  let waking = false;
+  const wake = () => {
+    if (waking || disposed) return;
+    waking = true;
+    // Replace a channel that may have lost a callback while WebView was
+    // suspended. The native side keeps just one subscriber.
+    void subscribe().catch(() => {}).then(() => invoke<boolean | null>("remote_wake"))
+      .then((probing) => {
+        // Older launchers only interrupt backoff and return void.
+        if (!probing && !disposed) notify(resyncListeners, "foreground");
+      }).catch(() => {}).finally(() => { waking = false; });
   };
+  const onVisibilityChange = () => { if (document.visibilityState === "visible") wake(); };
+  const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) wake(); };
   const hasDocument = typeof document !== "undefined";
   if (hasDocument) document.addEventListener("visibilitychange", onVisibilityChange);
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", wake);
+    window.addEventListener("pageshow", onPageShow);
+  }
 
   const call = <T>(method: string, params?: Record<string, unknown>): Promise<T> =>
     invoke<T>("remote_invoke", { method, params: params ?? {} }).catch((error: unknown) => {
@@ -186,6 +216,7 @@ export async function connectAppBridge(): Promise<AppBridge> {
   return {
     runtime,
     transport,
+    wake,
     status: () => invoke<ConnectionStatus>("remote_status"),
     onStatus(listener) {
       statusListeners.add(listener);
@@ -204,6 +235,10 @@ export async function connectAppBridge(): Promise<AppBridge> {
     dispose() {
       disposed = true;
       if (hasDocument) document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", wake);
+        window.removeEventListener("pageshow", onPageShow);
+      }
       eventHandlers.clear();
       statusListeners.clear();
       resyncListeners.clear();

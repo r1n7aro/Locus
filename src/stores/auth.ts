@@ -16,6 +16,7 @@ export const useAuthStore = defineStore("auth", () => {
   const hasApiKey = ref(false);
   const claudeCodeAvailable = ref(false);
   const codexAuthenticated = ref(false);
+  const codexValidationFailed = ref(false);
   const authChecked = ref(false);
 
   /** Lightweight auth check — only getAuthStatus, no provider details. */
@@ -46,6 +47,11 @@ export const useAuthStore = defineStore("auth", () => {
     }
   }
 
+  function applyCodexStatus(status: authService.CodexStatus) {
+    codexAuthenticated.value = status.authenticated;
+    codexValidationFailed.value = Boolean(status.validationFailed);
+  }
+
   async function loadProviderStatus(): Promise<AuthStatusLoadFailure[]> {
     const failures: AuthStatusLoadFailure[] = [];
     // Connection metadata is local configuration; updating selector labels
@@ -72,8 +78,7 @@ export const useAuthStore = defineStore("auth", () => {
       });
     }
     try {
-      const cs = await authService.codexStatus();
-      codexAuthenticated.value = cs.authenticated;
+      applyCodexStatus(await authService.codexStatus());
     } catch (e) {
       console.error("[Auth] codexStatus failed:", e);
       failures.push({
@@ -90,6 +95,8 @@ export const useAuthStore = defineStore("auth", () => {
     hasApiKey,
     claudeCodeAvailable,
     codexAuthenticated,
+    codexValidationFailed,
+    applyCodexStatus,
     authChecked,
     checkAuthLight,
     checkAuth,

@@ -64,6 +64,37 @@ fn cached(asset: CachedAsset) -> Response<Vec<u8>> {
         .unwrap_or_else(|_| plain(StatusCode::BAD_GATEWAY, String::new()))
 }
 
+// Standalone builds serve only the mobile bundle on the remote origin.
+// Keep the launcher origin separate, and never mix chunks from two builds.
+fn bundled(app: &AppHandle, path: &str) -> Response<Vec<u8>> {
+    let page = path == "/m/" || path == "/m";
+    let key = if page {
+        "remote/mobile.html".to_string()
+    } else if path.starts_with("/assets/") && !path.contains("..")
+        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/.-_".contains(&b))
+    {
+        format!("remote{path}")
+    } else {
+        return plain(StatusCode::NOT_FOUND, String::new());
+    };
+    let Some(asset) = app.asset_resolver().get(key) else {
+        return plain(StatusCode::NOT_FOUND, String::new());
+    };
+    let mut response = Response::builder()
+        .header(header::CONTENT_TYPE, asset.mime_type)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, "no-store");
+    if page {
+        response = response.header(header::CONTENT_SECURITY_POLICY,
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+             img-src 'self' data: blob: http://locus-binary.localhost locus-binary:; \
+             media-src 'self' data: blob: http://locus-binary.localhost locus-binary:; \
+             font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; \
+             object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    }
+    response.body(asset.bytes).expect("valid bundled asset")
+}
+
 pub async fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     if request.method() != tauri::http::Method::GET {
         return plain(StatusCode::METHOD_NOT_ALLOWED, String::new());
@@ -81,6 +112,9 @@ pub async fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<
     let Some(connection) = state.active_connection() else {
         return unavailable("尚未连接电脑。");
     };
+    if cfg!(bundled_page) {
+        return bundled(app, request.uri().path());
+    }
     // Content-hashed bundle files: served locally, even while (re)connecting.
     let cacheable = asset_cache::cacheable_request(&path_and_query);
     if cacheable {

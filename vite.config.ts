@@ -12,7 +12,7 @@ const internalClient = edition === "internal";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vitejs.dev/config/
-export default defineConfig(async () => ({
+export default defineConfig(async ({ mode }) => ({
   plugins: [vue(), {
     name: "locus-client-edition",
     generateBundle() {
@@ -26,6 +26,7 @@ export default defineConfig(async () => ({
       }
     },
     writeBundle() {
+      if (mode === "remote") return;
       const output = path.resolve(import.meta.dirname, internalClient ? "dist-internal" : "dist");
       const files = readdirSync(output, { recursive: true, withFileTypes: true })
         .filter(entry => entry.isFile() && entry.name !== ".locus-edition.json")
@@ -53,14 +54,15 @@ export default defineConfig(async () => ({
   },
 
   build: {
-    outDir: internalClient ? "dist-internal" : "dist",
+    outDir: mode === "remote" ? "mobile/dist/remote" : internalClient ? "dist-internal" : "dist",
+    copyPublicDir: mode !== "remote",
     emptyOutDir: true,
     // Locus ships exclusively on WebView2 (Chromium); top-level await in
     // src/i18n.ts (async locale catalogs) needs a post-es2020 target.
     target: "chrome105",
     chunkSizeWarningLimit: 800, // three.js chunk ~725KB, already lazy-loaded
     rollupOptions: {
-      input: {
+      input: mode === "remote" ? path.resolve(import.meta.dirname, "mobile.html") : {
         // Main app entry plus the lightweight sub-window entry; sub-windows
         // (plan review, diff review, View hosts, ...) skip the main store
         // and service graph entirely.

@@ -330,10 +330,12 @@ pub fn remote_status(state: State<'_, AppState>) -> Result<RemoteStatus, String>
 }
 
 #[tauri::command]
-pub fn remote_wake(state: State<'_, AppState>) {
+pub fn remote_wake(state: State<'_, AppState>) -> bool {
     if let Some(connection) = state.active_connection() {
         connection.wake();
+        return true;
     }
+    false
 }
 
 #[tauri::command]

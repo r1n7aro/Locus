@@ -54,7 +54,14 @@ pub fn run() {
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(secure_store_plugin());
+    let builder = builder.plugin(secure_store_plugin()).on_window_event(|window, event| {
+        // Some Android WebViews do not send visibilitychange on task switches.
+        if matches!(event, tauri::WindowEvent::Resumed) {
+            if let Some(connection) = window.state::<AppState>().active_connection() {
+                connection.wake();
+            }
+        }
+    });
 
     builder
         .setup(|app| {

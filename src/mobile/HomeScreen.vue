@@ -23,6 +23,8 @@ const emit = defineEmits<{
   openFiles: [payload: { workspaceRef: WorkspaceRef; projectName: string }];
   openKnowledge: [payload: { workspaceRef: WorkspaceRef; projectName: string }];
   leave: [];
+  subscription: [];
+  refresh: [];
 }>();
 
 const SESSIONS_PER_PROJECT = 5;
@@ -32,8 +34,12 @@ const error = ref<string | null>(null);
 const expanded = ref(new Set<string>());
 const menuOpen = ref(false);
 
+let refreshQueued = false;
 async function refresh() {
-  if (loading.value) return;
+  if (loading.value) {
+    refreshQueued = true;
+    return;
+  }
   loading.value = true;
   error.value = null;
   // Results that arrived while this device was away.
@@ -44,6 +50,10 @@ async function refresh() {
     error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {
     loading.value = false;
+    if (refreshQueued && props.connected) {
+      refreshQueued = false;
+      void refresh();
+    }
   }
 }
 
@@ -83,20 +93,14 @@ const stopEvents = onWorkspaceEvent((event) => {
   if (project) scheduleReload(project.projectId);
 });
 
-function onVisibilityChange() {
-  if (document.visibilityState === "visible" && props.connected) void refresh();
-}
-
 onMounted(() => {
   void refresh();
-  document.addEventListener("visibilitychange", onVisibilityChange);
 });
 
 onBeforeUnmount(() => {
   stopInterests();
   stopEvents();
   if (reloadTimer) clearTimeout(reloadTimer);
-  document.removeEventListener("visibilitychange", onVisibilityChange);
 });
 
 watch(() => props.refreshToken, () => void refresh());
@@ -168,12 +172,12 @@ function open(project: ProjectEntry, session: SessionSummary) {
           {{ desktopName || t("mobile.home.desktop") }}
         </span>
       </div>
+      <button type="button" class="m-text-button" @click="emit('subscription')">{{ t("mobile.subscription.title") }}</button>
       <button
         class="m-icon-button"
         type="button"
         :aria-label="t('mobile.common.refresh')"
-        :disabled="loading || !connected"
-        @click="refresh"
+        @click="emit('refresh')"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true" :class="{ 'is-spinning': loading }">
           <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" />

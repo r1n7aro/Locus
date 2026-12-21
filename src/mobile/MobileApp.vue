@@ -9,6 +9,7 @@ import {
   type SessionAttentionKind,
 } from "../services/sessionAttention";
 import { useNotificationStore } from "../stores/notification";
+import { useAuthStore } from "../stores/auth";
 import type { KnowledgeDocumentType, SessionSummary } from "../types";
 import { t } from "../i18n";
 import type { AppBridge, ConnectionStatus } from "./bridge";
@@ -16,6 +17,7 @@ import FilesScreen from "./FilesScreen.vue";
 import HomeScreen from "./HomeScreen.vue";
 import ImageScreen from "./ImageScreen.vue";
 import KnowledgeScreen from "./KnowledgeScreen.vue";
+import SubscriptionSheet from "./SubscriptionSheet.vue";
 import { checkoutRoot, findListedSession, listedSessionsRevision } from "./api";
 import { onWorkspaceEvent } from "./events";
 import { loadModelCatalog } from "./models";
@@ -23,6 +25,7 @@ import { relativeToRoot } from "./references";
 import { baseName, type MobileRoute } from "./routes";
 
 const props = defineProps<{ bridge: AppBridge }>();
+const auth = useAuthStore();
 
 // Fetch chat and Markdown renderers through the phone's proxy only when needed.
 function lazyScreen<T extends Component>(loader: () => Promise<{ default: T }>) {
@@ -42,12 +45,13 @@ const DocumentScreen = lazyScreen(() => import("./DocumentScreen.vue"));
 
 const status = ref<ConnectionStatus>({ state: "connecting", desktopName: "", deviceName: "" });
 const fullControl = ref(false);
+const canRetryAuth = ref(false);
+const subscriptionOpen = ref(false);
 const desktopName = ref("");
 /** Screens above the project list; every entry stays mounted (scroll
  * positions, running sessions) and only the top one is shown. */
 const stack = shallowRef<MobileRoute[]>([]);
-/** Bumped when the desktop dropped events or the link was re-established;
- * the visible screen is rebuilt from fresh snapshots. */
+/** The visible screen reloads its snapshot after waking or missing events. */
 const resyncCount = ref(0);
 let routeSeq = 0;
 
@@ -72,6 +76,7 @@ async function refreshDeviceInfo() {
   try {
     const info = await props.bridge.deviceInfo();
     fullControl.value = info.fullControl;
+    canRetryAuth.value = info.methods.includes("codex_retry_auth");
     desktopName.value = info.desktopName;
   } catch {
     // Keeps the previous values; the banner already reports connection trouble.
@@ -114,7 +119,19 @@ function back() {
   else stack.value = stack.value.slice(0, -1);
 }
 
+function openSubscription() {
+  if (subscriptionOpen.value) return;
+  history.pushState({ ...history.state, locusSubscription: true }, "");
+  subscriptionOpen.value = true;
+}
+
+function closeSubscription() {
+  if (history.state?.locusSubscription) history.back();
+  else subscriptionOpen.value = false;
+}
+
 function onPopState() {
+  subscriptionOpen.value = Boolean(history.state?.locusSubscription);
   const depth = typeof history.state?.locusDepth === "number" ? history.state.locusDepth : 0;
   if (stack.value.length > depth) stack.value = stack.value.slice(0, depth);
 }
@@ -304,10 +321,12 @@ onMounted(async () => {
   props.bridge.setReferenceOpener(openReference);
   releases.push(() => props.bridge.setReferenceOpener(null));
   releases.push(props.bridge.onStatus(applyStatus));
-  releases.push(props.bridge.onResync(() => {
+  releases.push(props.bridge.onResync((reason) => {
     resyncCount.value += 1;
-    refreshModelCatalog();
-    refreshAttention();
+    if (reason === "foreground") {
+      void refreshDeviceInfo();
+      void loadModelCatalog({ pickerOpened: true });
+    } else if (reason !== "reconnected") refreshModelCatalog();
   }));
   releases.push(onSessionAttentionResult(onAttentionResult));
   releases.push(onWorkspaceEvent((event) => {
@@ -341,12 +360,24 @@ onBeforeUnmount(() => {
       >
         {{ t("mobile.connection.backToDesktops") }}
       </button>
+      <button v-else class="m-text-button" type="button" @click="bridge.wake()">
+        {{ t("mobile.connection.retry") }}
+      </button>
     </div>
-    <template v-for="route in stack" :key="route.kind === 'session' ? `${route.key}:${resyncCount}` : route.key">
+    <div v-else-if="auth.codexValidationFailed" class="m-banner" data-tone="warn" role="status">
+      <span>ChatGPT · {{ t("settings.codex.validationFailed") }}</span>
+      <button type="button" class="m-text-button" @click="openSubscription">
+        {{ t(canRetryAuth ? "settings.codex.retryValidation" : "mobile.subscription.title") }}
+      </button>
+    </div>
+    <template v-for="route in stack" :key="route.key">
       <SessionScreen
         v-if="route.kind === 'session'"
         v-show="route === top"
         :session-key="route.key"
+        :refresh-token="resyncCount"
+        @subscription="openSubscription"
+        @refresh="bridge.wake()"
         :session-id="route.sessionId"
         :workspace-ref="route.workspaceRef"
         :title="route.title"
@@ -408,6 +439,8 @@ onBeforeUnmount(() => {
     <HomeScreen
       v-show="!top"
       :desktop-name="desktopName"
+      @subscription="openSubscription"
+      @refresh="bridge.wake()"
       :connected="connected"
       :refresh-token="resyncCount"
       @open-session="onOpenSession"
@@ -415,6 +448,14 @@ onBeforeUnmount(() => {
       @open-files="onOpenFiles"
       @open-knowledge="onOpenKnowledge"
       @leave="bridge.leave()"
+    />
+    <SubscriptionSheet
+      v-if="subscriptionOpen"
+      :connected="connected"
+      :refresh-token="resyncCount"
+      :can-retry="canRetryAuth"
+      @close="closeSubscription"
+      @reconnect="bridge.wake()"
     />
     <div class="m-alerts" aria-live="polite">
       <div v-if="reminder" class="m-reminder" :data-tone="reminderTone(reminder.kind)" role="status">
