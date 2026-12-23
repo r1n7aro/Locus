@@ -139,6 +139,8 @@ pub struct Connection {
     wake: Notify,
     stop: watch::Sender<bool>,
     on_connected: Box<dyn Fn(&str) + Send + Sync>,
+    #[cfg(target_os = "android")]
+    alerts: std::sync::OnceLock<crate::alerts::Monitor>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -182,7 +184,14 @@ impl Connection {
             wake: Notify::new(),
             stop,
             on_connected: Box::new(on_connected),
+            #[cfg(target_os = "android")]
+            alerts: std::sync::OnceLock::new(),
         })
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn attach_alerts(&self, app: &tauri::AppHandle) {
+        self.alerts.get_or_init(|| crate::alerts::Monitor::start(app, &self.desktop_name));
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -394,6 +403,10 @@ impl Connection {
         if !matches!(self.status().state, LinkState::Revoked) {
             self.set_state(LinkState::Closed, None);
         }
+        #[cfg(target_os = "android")]
+        if let Some(alerts) = self.alerts.get() {
+            alerts.close();
+        }
     }
 
     fn push_closing(&self, reason: &str) {
@@ -586,6 +599,10 @@ impl Connection {
             }
             "event" => {
                 if let Some(payload) = frame.payload {
+                    #[cfg(target_os = "android")]
+                    if let Some(alerts) = self.alerts.get() {
+                        alerts.on_event(payload.get());
+                    }
                     self.push(format!(r#"{{"kind":"event","event":{}}}"#, payload.get()));
                 }
             }

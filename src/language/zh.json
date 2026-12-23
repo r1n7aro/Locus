@@ -5043,6 +5043,8 @@
   "mobile.connection.closed": "电脑已关闭远程访问。",
   "mobile.connection.backToDesktops": "返回设备列表",
   "mobile.home.desktop": "电脑",
+  "mobile.home.notifications": "后台任务通知",
+  "mobile.home.notificationsUnavailable": "无法打开通知设置，请更新手机端 Locus Remote。",
   "mobile.home.switchDesktop": "切换电脑",
   "mobile.home.empty": "电脑上还没有项目。",
   "mobile.home.newSession": "新会话",

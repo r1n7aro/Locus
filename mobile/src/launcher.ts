@@ -120,6 +120,14 @@ function renderList(): HTMLElement {
     button(text.scan, () => void scanAndPair(), "primary"),
     button(text.enterCode, () => { state.screen = "code"; state.error = null; render(); }),
   ]));
+  if (/Android/i.test(navigator.userAgent)) {
+    section.append(button(zh ? "后台任务通知" : "Background task alerts", () => {
+      void invoke("remote_notification_settings").catch((error) => {
+        state.error = errorMessage(error);
+        render();
+      });
+    }, "ghost"));
+  }
   return section;
 }
 

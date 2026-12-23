@@ -1,0 +1,13 @@
+<resources>
+    <string name="alert_title">Task notifications</string>
+    <string name="alert_switch">Background alerts</string>
+    <string name="alert_system">System settings</string>
+    <string name="alert_hint">While connected, a silent notification keeps the desktop link active. Get alerts when tasks finish, stop or fail in the background. Disconnect or turn this off to stop listening.</string>
+    <string name="alert_blocked">Notifications are blocked. Allow them in system settings, then check that the switch is on.</string>
+    <string name="alert_unavailable">Android restricted the connection. Check background activity settings.</string>
+    <string name="link_channel">Locus desktop connection</string>
+    <string name="link_status">Listening for task updates. Tap to return to the app.</string>
+    <string name="task_done">Task completed</string>
+    <string name="task_cancelled">Task stopped</string>
+    <string name="task_error">Task failed</string>
+</resources>

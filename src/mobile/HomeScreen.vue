@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { formatSessionTime } from "../composables/useFormatters";
 import { useDisplaySettings } from "../composables/useDisplaySettings";
 import { isSessionUnread, reloadSessionAttention, sessionAttention } from "../services/sessionAttention";
@@ -33,6 +34,16 @@ const loading = ref(false);
 const error = ref<string | null>(null);
 const expanded = ref(new Set<string>());
 const menuOpen = ref(false);
+
+const android = /Android/i.test(navigator.userAgent);
+
+async function openNotificationSettings() {
+  try {
+    await invoke("remote_notification_settings");
+  } catch {
+    error.value = t("mobile.home.notificationsUnavailable");
+  }
+}
 
 let refreshQueued = false;
 async function refresh() {
@@ -194,6 +205,9 @@ function open(project: ProjectEntry, session: SessionSummary) {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5h.01M12 12h.01M12 18.5h.01" /></svg>
         </button>
         <div v-if="menuOpen" class="m-menu" role="menu" @click="menuOpen = false">
+          <button v-if="android" class="m-menu-item" type="button" role="menuitem" @click="openNotificationSettings">
+            {{ t("mobile.home.notifications") }}
+          </button>
           <button class="m-menu-item" type="button" role="menuitem" @click="emit('leave')">
             {{ t("mobile.home.switchDesktop") }}
           </button>

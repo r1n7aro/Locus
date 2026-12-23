@@ -5,6 +5,8 @@
 //! each desktop serves, relaying it and every RPC over the pinned connection.
 
 mod asset_cache;
+#[cfg(any(target_os = "android", test))]
+mod alerts;
 pub mod client;
 mod commands;
 pub mod connection;
@@ -54,7 +56,7 @@ pub fn run() {
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(secure_store_plugin()).on_window_event(|window, event| {
+    let builder = builder.plugin(secure_store_plugin()).plugin(alerts::plugin()).on_window_event(|window, event| {
         // Some Android WebViews do not send visibilitychange on task switches.
         if matches!(event, tauri::WindowEvent::Resumed) {
             if let Some(connection) = window.state::<AppState>().active_connection() {
@@ -92,6 +94,7 @@ pub fn run() {
             commands::remote_subscribe,
             commands::remote_invoke,
             commands::remote_status,
+            commands::remote_notification_settings,
             commands::remote_wake,
             commands::remote_leave,
         ])

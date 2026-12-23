@@ -5043,6 +5043,8 @@
   "mobile.connection.closed": "Remote access was turned off on the computer.",
   "mobile.connection.backToDesktops": "Back to computers",
   "mobile.home.desktop": "Computer",
+  "mobile.home.notifications": "Background task alerts",
+  "mobile.home.notificationsUnavailable": "Unable to open notification settings. Update Locus Remote on your phone.",
   "mobile.home.switchDesktop": "Switch computer",
   "mobile.home.empty": "No projects on this computer yet.",
   "mobile.home.newSession": "New session",

@@ -260,11 +260,16 @@ pub async fn launcher_connect(
         token,
         move |url| store.lock().unwrap_or_else(|error| error.into_inner()).set_last_address(&id, url),
     );
+    state.replace_active(Some(connection.clone()));
+    #[cfg(target_os = "android")]
+    connection.attach_alerts(&app);
     connection.start();
-    state.replace_active(Some(connection));
     state.cache.prune();
     let url = Url::parse(crate::proxy::page_url()).map_err(|error| error.to_string())?;
-    webview.navigate(url).map_err(|error| error.to_string())
+    webview.navigate(url).map_err(|error| {
+        state.replace_active(None);
+        error.to_string()
+    })
 }
 
 /// Unpairs on the desktop when reachable, then forgets the desktop locally.
@@ -296,6 +301,19 @@ pub async fn launcher_forget(
     state.cache.forget_desktop(&desktop_id);
     state.store().remove(&desktop_id)?;
     Ok(())
+}
+
+// Pages can open the native settings dialog, never grant permission, change
+// the preference or send a notification themselves.
+#[tauri::command]
+pub async fn remote_notification_settings(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return crate::alerts::show_settings(&app).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err("Android only".into())
+    }
 }
 
 #[tauri::command]
