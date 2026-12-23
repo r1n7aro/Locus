@@ -10,7 +10,7 @@ const notificationStore = useNotificationStore();
       v-for="notice in notificationStore.visibleNotices"
       :key="notice.id"
       class="banner-notice"
-      :class="'banner-' + notice.level"
+      :class="['banner-' + notice.level, { 'banner-lock': notice.code === 'workspace_lock_wait' }]"
       @mouseenter="notificationStore.pauseNotice(notice.id)"
       @mouseleave="notificationStore.resumeNotice(notice.id)"
     >
@@ -27,7 +27,14 @@ const notificationStore = useNotificationStore();
       <svg v-else class="banner-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
         <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zm0 9.5a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5zm.75-3a.75.75 0 0 1-1.5 0V5a.75.75 0 0 1 1.5 0v3z"/>
       </svg>
-      <span class="banner-msg">{{ notice.message }}</span>
+      <span class="banner-msg" :title="notice.message">{{ notice.message }}</span>
+      <button
+        v-for="(action, index) in notice.actions"
+        :key="index"
+        class="banner-action"
+        :title="action.label"
+        @click="action.run()"
+      >{{ action.label }}</button>
       <button class="banner-close" @click="notificationStore.removeNotice(notice.id)">
         <svg viewBox="0 0 12 12" width="10" height="10">
           <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -110,6 +117,29 @@ const notificationStore = useNotificationStore();
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.banner-lock .banner-msg {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.banner-action {
+  max-width: 25%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.banner-action:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
 .banner-close {
   flex-shrink: 0;
   background: none;
@@ -141,7 +171,7 @@ const notificationStore = useNotificationStore();
 }
 .banner-slide-enter-to,
 .banner-slide-leave-from {
-  max-height: 56px;
+  max-height: 76px;
   opacity: 1;
   transform: translateY(0);
 }
@@ -162,6 +192,19 @@ const notificationStore = useNotificationStore();
   .banner-notice {
     width: 100%;
     padding: 6px 8px;
+  }
+  .banner-lock {
+    flex-wrap: wrap;
+  }
+  .banner-lock .banner-msg {
+    flex-basis: calc(100% - 48px);
+  }
+  .banner-lock .banner-close {
+    order: 1;
+  }
+  .banner-lock .banner-action {
+    order: 2;
+    max-width: 48%;
   }
 }
 </style>

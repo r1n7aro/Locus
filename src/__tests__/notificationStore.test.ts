@@ -48,6 +48,23 @@ describe("notification store", () => {
     expect(store.notices).toHaveLength(0);
   });
 
+  it("replaces blocker actions and removes the lock warning on release", () => {
+    const store = useNotificationStore();
+    const operation = "workspace-lock-wait:session";
+    const options = { operation, sticky: true, replaceOperation: true };
+    const stop = vi.fn();
+    store.addNotice("warning", "waiting", {
+      ...options, actions: [{ label: "Stop build", run: stop }],
+    });
+    store.visibleNotices[0].actions?.[0].run();
+    expect(stop).toHaveBeenCalledOnce();
+    store.addNotice("warning", "another holder", options);
+    expect(store.notices).toHaveLength(1);
+    expect(store.visibleNotices[0].actions).toBeUndefined();
+    store.clearByOperation(operation);
+    expect(store.notices).toHaveLength(0);
+  });
+
   it("keeps the newest notices visible when the queue is saturated", () => {
     const store = useNotificationStore();
 

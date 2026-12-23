@@ -1570,6 +1570,8 @@
   "chat.compactedContext.checkpointRecent": "近期完整上下文",
   "chat.compactedContext.imageAlt": "上下文图片 {0}",
   "chat.transcript.reactiveCompactNotice": "上一请求超出模型上下文窗口，已自动压缩对话历史",
+  "chat.workspaceLock.holder": "{0}（{1}，已持锁 {2} 秒）",
+  "chat.workspaceLock.confirmStop": "确定终止 {0} 吗？该任务的进程会被关闭，尚未完成的工作可能丢失。",
   "chat.workspaceLock.waiting": "会话“{0}”等待工作区{1}锁已超过 {2} 秒（工具：{3}；占用：{4}）。锁详情已写入日志。",
   "chat.workspaceLock.mode.read": "读取",
   "chat.workspaceLock.mode.write": "写入",

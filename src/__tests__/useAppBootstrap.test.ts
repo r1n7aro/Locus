@@ -17,6 +17,9 @@ let maybeNotifyStreamEventMock: any;
 let resetSystemNotificationStateMock: any;
 let displaySettingsMock: any;
 
+vi.mock("@tauri-apps/plugin-dialog", () => ({ confirm: vi.fn() }));
+vi.mock("../services/asyncTasks", () => ({ cancelBackgroundTask: vi.fn() }));
+
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(),
   emit: vi.fn(),
@@ -949,7 +952,7 @@ describe("useAppBootstrap onboarding completion", () => {
     );
   });
 
-  it("shows and clears a sticky error banner for prolonged workspace-lock waits", async () => {
+  it("shows a cancellable blocker and clears the sticky warning when the workspace wait ends", async () => {
     const eventModule = await import("@tauri-apps/api/event");
     const listenMock = eventModule.listen as unknown as ReturnType<typeof vi.fn>;
     const handlers = new Map<string, (event: { payload: any }) => void>();
@@ -981,8 +984,9 @@ describe("useAppBootstrap onboarding completion", () => {
       tools: ["edit", "write"],
       blockers: [{
         sessionId: "session-holder",
-        runId: "run-holder",
-        mode: "write",
+        runId: "async:task_internal",
+        taskLabel: "t4 · Asset build",
+        mode: "parallel_opaque",
         heldMs: 31_000,
         tools: ["unity_execute"],
       }],
@@ -999,7 +1003,7 @@ describe("useAppBootstrap onboarding completion", () => {
     });
 
     expect(notificationStoreMock.addNotice).toHaveBeenCalledWith(
-      "error",
+      "warning",
       expect.stringContaining("Waiting task"),
       expect.objectContaining({
         code: "workspace_lock_wait",
@@ -1008,7 +1012,17 @@ describe("useAppBootstrap onboarding completion", () => {
         replaceOperation: true,
       }),
     );
-    expect(notificationStoreMock.addNotice.mock.calls[0]?.[1]).toContain("Running task");
+    const [, message, options] = notificationStoreMock.addNotice.mock.calls[0];
+    expect(message).toContain("Running task");
+    expect(message).toContain("t4 · Asset build");
+    expect(message).toContain("31");
+    const { confirm } = await import("@tauri-apps/plugin-dialog");
+    const { cancelBackgroundTask } = await import("../services/asyncTasks");
+    vi.mocked(confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await options.actions[0].run();
+    expect(cancelBackgroundTask).not.toHaveBeenCalled();
+    await options.actions[0].run();
+    expect(cancelBackgroundTask).toHaveBeenCalledWith("session-holder", "task_internal");
 
     handler?.({
       payload: {
