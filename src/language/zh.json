@@ -5048,6 +5048,8 @@
   "mobile.home.switchDesktop": "切换电脑",
   "mobile.home.empty": "电脑上还没有项目。",
   "mobile.home.newSession": "新会话",
+  "mobile.home.unassigned": "未分配工作区的会话",
+  "mobile.home.unassignedHint": "无法确定这些会话所属的工作区，请在电脑端确认。",
   "mobile.home.noSessions": "还没有会话。",
   "mobile.home.openOnDesktop": "在电脑上打开此项目后才能新建会话。",
   "mobile.home.showAll": "显示全部 {0} 个",

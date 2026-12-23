@@ -5048,6 +5048,8 @@
   "mobile.home.switchDesktop": "Switch computer",
   "mobile.home.empty": "No projects on this computer yet.",
   "mobile.home.newSession": "New session",
+  "mobile.home.unassigned": "Sessions without a workspace",
+  "mobile.home.unassignedHint": "These sessions have no identifiable workspace. Check them on the desktop.",
   "mobile.home.noSessions": "No sessions yet.",
   "mobile.home.openOnDesktop": "Open this project on the computer to start new sessions.",
   "mobile.home.showAll": "Show all {0}",

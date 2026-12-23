@@ -287,6 +287,12 @@ body {
   text-overflow: ellipsis;
 }
 
+.m-project-name.m-project-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
 .m-project-empty,
 .m-project-error,
 .m-project-hint {
