@@ -12,6 +12,8 @@ use tokio::sync::{
     OwnedRwLockWriteGuard, RwLock,
 };
 
+// Bound only acquisition. Never revoke a live mutation or its Undo checkpoint.
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT_LOG_INTERVAL: Duration = Duration::from_secs(5);
 const POSSIBLE_DEADLOCK_AFTER: Duration = Duration::from_secs(30);
 pub(crate) const WORKSPACE_EXECUTION_LOCK_DIAGNOSTIC_EVENT: &str =
@@ -178,6 +180,7 @@ pub(crate) struct WorkspaceExecutionLockBlocker {
     pub run_id: String,
     pub mode: String,
     pub held_ms: u64,
+    pub task_label: Option<String>,
     pub tools: Vec<String>,
 }
 
@@ -197,8 +200,9 @@ pub(crate) struct WorkspaceExecutionLockDiagnostic {
 type WorkspaceExecutionLockDiagnosticReporter =
     Arc<dyn Fn(WorkspaceExecutionLockDiagnostic) + Send + Sync>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WorkspaceExecutionLockAcquireError {
+    TimedOut(String),
     Cancelled,
     MissingWorkspaceScope,
 }
@@ -234,6 +238,7 @@ struct WorkspaceExecutionLockInner {
     next_lease_id: AtomicU64,
     wait_log_interval: Duration,
     possible_deadlock_after: Duration,
+    acquire_timeout: Duration,
 }
 
 struct WorkspaceExecutionWaitRegistration {
@@ -281,21 +286,14 @@ pub(crate) struct WorkspaceExecutionGuard {
 
 impl WorkspaceExecutionLock {
     fn new() -> Self {
-        Self {
-            inner: Arc::new(WorkspaceExecutionLockInner {
-                gate: Arc::new(RwLock::new(())),
-                path_gates: Mutex::new(HashMap::new()),
-                opaque_groups: Mutex::new(HashMap::new()),
-                trace: Mutex::new(TraceState::default()),
-                next_lease_id: AtomicU64::new(1),
-                wait_log_interval: WAIT_LOG_INTERVAL,
-                possible_deadlock_after: POSSIBLE_DEADLOCK_AFTER,
-            }),
-        }
+        Self::new_with_timings(WAIT_LOG_INTERVAL, POSSIBLE_DEADLOCK_AFTER, ACQUIRE_TIMEOUT)
     }
 
-    #[cfg(test)]
-    fn new_with_timings(wait_log_interval: Duration, possible_deadlock_after: Duration) -> Self {
+    fn new_with_timings(
+        wait_log_interval: Duration,
+        possible_deadlock_after: Duration,
+        acquire_timeout: Duration,
+    ) -> Self {
         Self {
             inner: Arc::new(WorkspaceExecutionLockInner {
                 gate: Arc::new(RwLock::new(())),
@@ -305,6 +303,7 @@ impl WorkspaceExecutionLock {
                 next_lease_id: AtomicU64::new(1),
                 wait_log_interval,
                 possible_deadlock_after,
+                acquire_timeout,
             }),
         }
     }
@@ -436,6 +435,7 @@ impl WorkspaceExecutionLock {
                 run_id: holder.owner.run_id.clone(),
                 mode: holder.request.label().to_string(),
                 held_ms: duration_millis(holder.acquired_at.elapsed()),
+                task_label: None,
                 tools: holder.owner.tools.clone(),
             });
         }
@@ -468,6 +468,7 @@ impl WorkspaceExecutionLock {
                         run_id: holder.owner.run_id.clone(),
                         mode: holder.request.label().to_string(),
                         held_ms: duration_millis(holder.acquired_at.elapsed()),
+                        task_label: None,
                         tools: holder.owner.tools.clone(),
                     }),
             );
@@ -517,7 +518,20 @@ impl WorkspaceExecutionLock {
             .state::<Arc<crate::workspace_service::ProjectRegistry>>()
             .event_router()
             .clone();
-        let reporter: WorkspaceExecutionLockDiagnosticReporter = Arc::new(move |diagnostic| {
+        let reporter: WorkspaceExecutionLockDiagnosticReporter = Arc::new(move |mut diagnostic| {
+            if diagnostic.active {
+                if let Some(manager) = app_handle.try_state::<Arc<crate::async_tasks::AsyncTaskManager>>() {
+                    for blocker in &mut diagnostic.blockers {
+                        let Some(id) = blocker.run_id.strip_prefix("async:") else { continue };
+                        if let Some(task) = manager.list_background_tasks(&blocker.session_id)
+                            .into_iter().find(|task| task.task_id == id)
+                        {
+                            blocker.task_label = Some(format!("{} · {}", task.local_id,
+                                task.description.unwrap_or(task.tool_name)));
+                        }
+                    }
+                }
+            }
             if matches!(
                 event_router.publish_for_scope(
                     &app_handle,
@@ -642,6 +656,8 @@ impl WorkspaceExecutionLock {
             self.inner.wait_log_interval,
         );
         wait_log.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let deadline = tokio::time::sleep(self.inner.acquire_timeout);
+        tokio::pin!(deadline);
 
         loop {
             tokio::select! {
@@ -707,6 +723,28 @@ impl WorkspaceExecutionLock {
                         self.holder_summary()
                     );
                     return Err(WorkspaceExecutionLockAcquireError::Cancelled);
+                }
+                _ = &mut deadline => {
+                    wait_registration.remove();
+                    let waited = requested_at.elapsed();
+                    wait_registration.clear_diagnostic(waited);
+                    let blockers = self.blockers(&request).into_iter().take(4)
+                        .map(|b| format!("{} (session {}, run {}, held {}s)",
+                            b.tools.join(","), b.session_id, b.run_id, b.held_ms / 1000))
+                        .collect::<Vec<_>>();
+                    let detail = if blockers.is_empty() {
+                        "workspace queue".to_string()
+                    } else {
+                        blockers.join(", ")
+                    };
+                    eprintln!(
+                        "[WorkspaceExecutionLock] timed_out lease={} mode={} wait_ms={} {} blockers={}",
+                        lease_id, request.label(), waited.as_millis(), owner.summary(), detail
+                    );
+                    return Err(WorkspaceExecutionLockAcquireError::TimedOut(format!(
+                        "Workspace lock timed out after {}s waiting for {detail}. This operation did not start. Check background tasks before retrying. Start persistent bash/python servers with service=true and async='async'.",
+                        waited.as_secs()
+                    )));
                 }
                 _ = wait_log.tick() => {
                     let waited = requested_at.elapsed();
@@ -1386,10 +1424,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn timeout_cleans_up_waiter_without_revoking_background_mutation() {
+        let lock = WorkspaceExecutionLock::new_with_timings(
+            Duration::from_millis(5),
+            Duration::from_millis(10),
+            Duration::from_millis(150),
+        );
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        let holder = lock.acquire(
+            WorkspaceExecutionLockRequest::ParallelOpaque("build".into()),
+            owner("async:task_build"),
+            rx.clone(),
+        ).await.unwrap();
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let sink = reports.clone();
+        let request = WorkspaceExecutionLockRequest::PathWrite(vec!["parent.txt".into()]);
+        let result = lock.acquire_with_reporter(
+            request.clone(), owner("parent"), rx.clone(),
+            Arc::new(move |event| sink.lock().unwrap().push(event.active)),
+        ).await;
+        assert!(matches!(result, Err(WorkspaceExecutionLockAcquireError::TimedOut(message))
+            if message.contains("async:task_build")));
+        assert_eq!(*reports.lock().unwrap(), vec![true, false]);
+        assert!(lock.holder_summary().contains("waiters=none"));
+        assert!(lock.holder_summary().contains("async:task_build"));
+        drop(holder);
+        let _next = lock.acquire(request, owner("child"), rx).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn long_wait_emits_one_active_diagnostic_and_clears_after_acquire() {
         let lock = WorkspaceExecutionLock::new_with_timings(
             Duration::from_millis(5),
             Duration::from_millis(15),
+            super::ACQUIRE_TIMEOUT,
         );
         let (_holder_cancel_tx, holder_cancel) = tokio::sync::watch::channel(false);
         let holder = lock

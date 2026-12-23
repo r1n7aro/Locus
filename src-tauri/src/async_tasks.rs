@@ -86,6 +86,14 @@ pub fn supports_async_mode(tool_name: &str) -> bool {
     )
 }
 
+/// A service is still a managed task, but never a workspace mutation round.
+/// Keep this decision separate from readonly (which also controls permissions).
+pub(crate) fn is_background_service(name: &str, args: &serde_json::Value) -> bool {
+    matches!(name, "bash" | "python")
+        && args.get("service").and_then(serde_json::Value::as_bool) == Some(true)
+        && AsyncMode::parse(args).is_ok_and(AsyncMode::is_background)
+}
+
 pub fn augment_tool_schema(tool_name: &str, tool: &mut serde_json::Value) {
     if !supports_async_mode(tool_name) {
         return;
@@ -103,6 +111,16 @@ pub fn augment_tool_schema(tool_name: &str, tool: &mut serde_json::Value) {
     let Some(properties) = properties.as_object_mut() else {
         return;
     };
+    if matches!(tool_name, "bash" | "python") {
+        properties.insert(
+            "service".into(),
+            serde_json::json!({
+                "type": "boolean",
+                "default": false,
+                "description": "Set true with async='async' or 'notify' for persistent servers, daemons and watchers. Runs without a workspace lock or Undo snapshot. Keep runtime files outside tracked project files. Never use for builds, generators, migrations or source edits. Keep readonly accurate. Ordinary writable background jobs hold the workspace lock until they finish."
+            }),
+        );
+    }
     properties.insert(
         ASYNC_MODE_PARAMETER.to_string(),
         serde_json::json!({

@@ -92,7 +92,7 @@ pub(crate) fn background_workspace_request(
     session_undo_enabled: bool,
     parallel_group_id: &str,
 ) -> Option<WorkspaceExecutionLockRequest> {
-    if name == "subagent" {
+    if name == "subagent" || crate::async_tasks::is_background_service(name, args) {
         return None;
     }
     let request = workspace_request(

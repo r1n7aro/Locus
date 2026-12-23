@@ -437,7 +437,7 @@ impl NativeAgentHub {
                 .await
             {
                 Ok(guard) => workspace_guard = Some(guard),
-                Err(_) => return AgentInstance::interrupted_tool_result(),
+                Err(error) => return AgentInstance::workspace_lock_failure(error),
             }
             if instance.should_track_session_undo(&call.name, args) {
                 if let Some(undo_mgr) = instance.undo_manager.as_ref() {

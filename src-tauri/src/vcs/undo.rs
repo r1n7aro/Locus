@@ -1186,6 +1186,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn service_allows_parent_and_child_edits_with_independent_undo() {
+        use crate::agent::tool_execution_policy::{background_workspace_request, workspace_request};
+        use crate::agent::workspace_execution_lock::{
+            process_workspace_execution_lock, WorkspaceExecutionLockOwner,
+        };
+        if !git_available() {
+            return;
+        }
+        let repo = setup_repo("service-and-edits");
+        let root = repo.to_string_lossy();
+        let lock = process_workspace_execution_lock(&root);
+        let manager = UndoManager::new(GitProvider);
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        let owner = |session: &str, tool: &str| WorkspaceExecutionLockOwner {
+            session_id: session.into(),
+            run_id: format!("run-{session}"),
+            iteration: 1,
+            workspace: root.to_string(),
+            tools: vec![tool.into()],
+        };
+        let service = serde_json::json!({
+            "workdir": ".", "async": "async", "readonly": false, "service": true,
+            "command": "python -B Tools/GraffitiReview/server.py --direct"
+        });
+        assert!(background_workspace_request("bash", &service, &root, true, true, "batch").is_none());
+
+        let acquire = |session: &str, tool: &str, file: &str| {
+            let args = serde_json::json!({"filePath": file});
+            let request = workspace_request(tool, &args, &root, true, true).unwrap();
+            lock.acquire(request, owner(session, tool), rx.clone())
+        };
+        let parent = acquire("parent", "edit", "tracked.txt").await.unwrap();
+        let child = tokio::time::timeout(
+            Duration::from_secs(2),
+            acquire("child", "write", "child.txt"),
+        ).await.unwrap().unwrap();
+        let a = manager.before_round(&root, "parent").await.unwrap().unwrap();
+        let b = manager.before_round(&root, "child").await.unwrap().unwrap();
+        write_file(&repo.join("tracked.txt"), "parent\n");
+        write_file(&repo.join("child.txt"), "child\n");
+        for (session, round, guard) in [("parent", a, parent), ("child", b, child)] {
+            assert!(manager.after_round_for_paths(
+                session, "msg", None, round, false, &root, guard.path_keys(),
+            ).await.unwrap());
+            assert_eq!(manager.list_entries(session).await[0].changed_files.len(), 1);
+        }
+
+        manager.perform_undo_checked("parent", "msg", &root, checked_options()).await.unwrap();
+        assert_eq!(std::fs::read_to_string(repo.join("tracked.txt")).unwrap().trim(), "base");
+        assert_eq!(std::fs::read_to_string(repo.join("child.txt")).unwrap().trim(), "child");
+        manager.perform_undo_checked("child", "msg", &root, checked_options()).await.unwrap();
+        assert!(!repo.join("child.txt").exists());
+        std::fs::remove_dir_all(&repo).unwrap();
+    }
+
+    #[tokio::test]
     async fn after_round_records_delete_when_workspace_returns_to_clean() {
         if !git_available() {
             return;
