@@ -103,7 +103,10 @@ pub(crate) async fn acquire_workspace(
         } else {
             waiting.await
         };
-        Some(guard.map_err(|e| format!("Workspace coordination cancelled: {e:?}"))?)
+        Some(guard.map_err(|e| match e {
+            locks::WorkspaceExecutionLockAcquireError::TimedOut(message) => message,
+            other => format!("Workspace coordination cancelled: {other:?}"),
+        })?)
     };
     Ok(WorkspaceOperationGuard {
         _workspace: workspace,

@@ -1570,6 +1570,8 @@
   "chat.compactedContext.checkpointRecent": "Recent verbatim context",
   "chat.compactedContext.imageAlt": "Context image {0}",
   "chat.transcript.reactiveCompactNotice": "The last request exceeded the model's context window; the conversation was compacted automatically",
+  "chat.workspaceLock.holder": "{0} ({1}, held for {2}s)",
+  "chat.workspaceLock.confirmStop": "Stop {0}? Its processes will be terminated and unfinished work may be lost.",
   "chat.workspaceLock.waiting": "Session “{0}” has waited over {2}s for the workspace {1} lock (tools: {3}; held by: {4}). Lock details were written to the log.",
   "chat.workspaceLock.mode.read": "read",
   "chat.workspaceLock.mode.write": "write",

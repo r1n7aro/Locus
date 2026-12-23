@@ -1943,8 +1943,8 @@ impl<'a> ClaudeCodeHost for ClaudeCodeRoundHost<'a> {
                                     _single_tool_workspace_guard = Some(guard);
                                 }
                             }
-                            Err(_) => {
-                                result_override = Some(AgentInstance::interrupted_tool_result());
+                            Err(error) => {
+                                result_override = Some(AgentInstance::workspace_lock_failure(error));
                             }
                         }
                     }

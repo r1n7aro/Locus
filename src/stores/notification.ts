@@ -2,12 +2,18 @@ import { ref, computed } from "vue";
 import { defineStore } from "pinia";
 import type { NotificationLevel } from "../types";
 
+export interface NoticeAction {
+  label: string;
+  run: () => void | Promise<void>;
+}
+
 export interface Notice {
   id: string;
   level: NotificationLevel;
   message: string;
   code?: string;
   operation?: string;
+  actions?: NoticeAction[];
   createdAt: number;
   ttl: number;
   remainingTtl: number;
@@ -21,6 +27,7 @@ export interface Notice {
 interface AddNoticeOptions {
   code?: string;
   operation?: string;
+  actions?: NoticeAction[];
   ttl?: number;
   sticky?: boolean;
   spinner?: boolean;
@@ -119,6 +126,7 @@ export const useNotificationStore = defineStore("notification", () => {
     notice.message = message;
     notice.code = options?.code;
     notice.operation = options?.operation;
+    notice.actions = options?.actions;
     notice.createdAt = Date.now();
     notice.ttl = ttl;
     notice.remainingTtl = ttl;

@@ -1,4 +1,6 @@
 import { watch } from "vue";
+import { confirm } from "@tauri-apps/plugin-dialog";
+import { cancelBackgroundTask } from "../services/asyncTasks";
 import { useUiStore } from "../stores/ui";
 import { useAuthStore } from "../stores/auth";
 import { useAgentStore } from "../stores/agent";
@@ -203,15 +205,36 @@ export function useAppBootstrap(options: AppBootstrapOptions = {}) {
       ? t("chat.workspaceLock.mode.write")
       : t("chat.workspaceLock.mode.read");
     const tools = payload.tools.slice(0, 3).join(", ") || t("chat.workspaceLock.noTools");
-    const blockerLabels = Array.from(new Set(
-      payload.blockers.map((blocker) => sessionDiagnosticLabel(blocker.sessionId)),
-    ));
-    const blockers = blockerLabels.slice(0, 2).join(", ")
-      || t("chat.workspaceLock.unknownBlocker");
+    const blockerLabels = payload.blockers.map((blocker) => {
+      const task = blocker.taskLabel || blocker.tools.join(", ");
+      const heldSeconds = Math.floor(blocker.heldMs / 1_000);
+      return t("chat.workspaceLock.holder", sessionDiagnosticLabel(blocker.sessionId), task, heldSeconds);
+    });
+    const blockers = blockerLabels.join(", ") || t("chat.workspaceLock.unknownBlocker");
+    const actions = payload.blockers.flatMap((blocker, index) => {
+      if (!blocker.taskLabel || !blocker.runId.startsWith("async:")) return [];
+      const taskId = blocker.runId.slice("async:".length);
+      return [{
+        label: t("chat.backgroundTasks.stopTask", blocker.taskLabel),
+        run: async () => {
+          try {
+            if (await confirm(t("chat.workspaceLock.confirmStop", blockerLabels[index]), {
+              title: t("chat.backgroundTasks.title"),
+              okLabel: t("chat.backgroundTasks.stop"),
+              kind: "warning",
+            })) {
+              await cancelBackgroundTask(blocker.sessionId, taskId);
+            }
+          } catch (cause) {
+            notificationStore.addNotice("error", normalizeAppError(cause).message);
+          }
+        },
+      }];
+    }).slice(0, 2);
     const waitedSeconds = Math.max(1, Math.floor(payload.waitedMs / 1_000));
 
     notificationStore.addNotice(
-      "error",
+      "warning",
       t(
         "chat.workspaceLock.waiting",
         sessionDiagnosticLabel(payload.sessionId),
@@ -222,6 +245,7 @@ export function useAppBootstrap(options: AppBootstrapOptions = {}) {
       ),
       {
         code: "workspace_lock_wait",
+        actions,
         operation,
         sticky: true,
         replaceOperation: true,

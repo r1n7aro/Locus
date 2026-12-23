@@ -1217,6 +1217,7 @@ export interface WorkspaceExecutionLockBlocker {
   runId: string;
   mode: "path_write" | "write" | string;
   heldMs: number;
+  taskLabel?: string | null;
   tools: string[];
 }
 

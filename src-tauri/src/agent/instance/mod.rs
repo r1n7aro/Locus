@@ -10589,6 +10589,15 @@ impl AgentInstance {
         self.cancel_rx.clone()
     }
 
+    fn workspace_lock_failure(error: WorkspaceExecutionLockAcquireError) -> ExecutedToolResult {
+        match error {
+            WorkspaceExecutionLockAcquireError::TimedOut(output) => {
+                ExecutedToolResult::from_tool_result(ToolResult { output, is_error: true })
+            }
+            _ => Self::interrupted_tool_result(),
+        }
+    }
+
     fn interrupted_tool_result() -> ExecutedToolResult {
         ExecutedToolResult {
             output: crate::session::history::INTERRUPTED_TOOL_RESULT.to_string(),
@@ -12612,19 +12621,6 @@ impl AgentInstance {
                     !blocked_results.contains_key(&tc.id)
                         && !precompleted_results.contains_key(&tc.id)
                 };
-                let needs_undo = prepared.iter().any(|(tc, args)| {
-                    is_active(tc)
-                        && !self.tool_call_runs_in_background(&effective_name(tc), args)
-                        && self.should_track_session_undo(&tc.name, args)
-                });
-                let has_unity_execute = prepared.iter().any(|(tc, args)| {
-                    is_active(tc) && self.tool_call_is_unity_execute_undo(&tc.name, args)
-                });
-                let has_unity_execution_barrier = prepared.iter().any(|(tc, args)| {
-                    is_active(tc)
-                        && !self.tool_call_runs_in_background(&effective_name(tc), args)
-                        && self.tool_call_has_unity_execution_barrier(&tc.name, args)
-                });
                 let workspace_lock_request = prepared.iter().fold(None, |current, (tc, args)| {
                     if !self.session_undo_enabled || !is_active(tc)
                         || self.tool_call_runs_in_background(&effective_name(tc), args)
@@ -12649,7 +12645,7 @@ impl AgentInstance {
                     .chain(precompleted_results.keys())
                     .cloned()
                     .collect();
-                let parallel_edit_batches = if execute_sequentially && !has_ask {
+                let mut parallel_edit_batches = if execute_sequentially && !has_ask {
                     Self::plan_parallel_edit_batches(&prepared, &blocked_tool_call_ids)
                 } else {
                     None
@@ -12713,6 +12709,18 @@ impl AgentInstance {
                         };
                         match acquisition {
                             Ok(guard) => Some(guard),
+                            Err(error @ WorkspaceExecutionLockAcquireError::TimedOut(_)) => {
+                                // No part of a merged mutation batch may run without its lease.
+                                // Persist normal tool errors so the model can recover next turn.
+                                let failure = Self::workspace_lock_failure(error);
+                                for (tc, _) in &prepared {
+                                    if !precompleted_results.contains_key(&tc.id) {
+                                        blocked_results.entry(tc.id.clone()).or_insert_with(|| failure.clone());
+                                    }
+                                }
+                                parallel_edit_batches = None;
+                                None
+                            }
                             Err(_) => {
                                 self.clear_pending_knowledge_proposal(app_handle).await;
                                 self.emit_cancelled(
@@ -12729,6 +12737,23 @@ impl AgentInstance {
                         None
                     };
 
+                let is_active = |tc: &ToolCallInfo| {
+                    !blocked_results.contains_key(&tc.id)
+                        && !precompleted_results.contains_key(&tc.id)
+                };
+                let needs_undo = prepared.iter().any(|(tc, args)| {
+                    is_active(tc)
+                        && !self.tool_call_runs_in_background(&effective_name(tc), args)
+                        && self.should_track_session_undo(&tc.name, args)
+                });
+                let has_unity_execute = prepared.iter().any(|(tc, args)| {
+                    is_active(tc) && self.tool_call_is_unity_execute_undo(&tc.name, args)
+                });
+                let has_unity_execution_barrier = prepared.iter().any(|(tc, args)| {
+                    is_active(tc)
+                        && !self.tool_call_runs_in_background(&effective_name(tc), args)
+                        && self.tool_call_has_unity_execution_barrier(&tc.name, args)
+                });
                 let pre_checkpoint = if needs_undo {
                     if let Some(ref undo_mgr) = self.undo_manager {
                         match undo_mgr.before_round(&self.working_dir, "agent round").await {
@@ -13899,12 +13924,13 @@ impl AgentInstance {
     }
 
     fn should_track_session_undo(&self, name: &str, args: &serde_json::Value) -> bool {
-        let (target_name, _) = self.workspace_execution_target(name, args);
+        let (target_name, target_args) = self.workspace_execution_target(name, args);
         // Frontend dispatch waits for View callbacks whose asset/merge endpoints
         // own their mutation transactions. An outer filesystem snapshot would
         // span unrelated UI work and require the same non-reentrant gate.
         self.session_undo_enabled
             && target_name != "execute_typescript"
+            && !crate::async_tasks::is_background_service(&target_name, &target_args)
             && self.tool_call_needs_undo_tracking(name, args)
     }
 
@@ -13943,6 +13969,10 @@ impl AgentInstance {
         args: &serde_json::Value,
     ) -> Option<WorkspaceExecutionLockRequest> {
         let (target_name, target_args) = self.workspace_execution_target(name, args);
+        // CLI and native subagent hosts may plan a foreground round before dispatch.
+        if crate::async_tasks::is_background_service(&target_name, &target_args) {
+            return None;
+        }
         crate::agent::tool_execution_policy::workspace_request(
             &target_name, &target_args, &self.working_dir,
             self.tool_registry.mutates_workspace(&target_name), self.session_undo_enabled,
@@ -15403,17 +15433,18 @@ impl AgentInstance {
         let tool_call = tc.clone();
         let tool_name = tc.name.clone();
         let tool_call_id = tc.id.clone();
+        // Plan both the lease and Undo before stripping the execution mode.
+        let tracks_undo = self.should_track_session_undo(&tool_name, args);
+        let workspace_request = self.background_workspace_execution_request_for_tool(
+            &tool_name,
+            args,
+            assistant_message_id,
+        );
         let args = crate::async_tasks::remove_async_mode(args);
         let run_id = run_id.to_string();
         let assistant_message_id = assistant_message_id.to_string();
         let session_id = self.session_id.clone();
         let working_dir = self.working_dir.clone();
-        let tracks_undo = self.should_track_session_undo(&tool_name, &args);
-        let workspace_request = self.background_workspace_execution_request_for_tool(
-            &tool_name,
-            &args,
-            &assistant_message_id,
-        );
         let workspace_event_scope = self.execution_context.as_ref().map(|execution| {
             crate::workspace_service::event::WorkspaceEventScope::for_runtime(
                 execution.workspace.as_ref(),
@@ -15488,6 +15519,21 @@ impl AgentInstance {
                 };
                 match acquisition {
                     Ok(guard) => Some(guard),
+                    Err(WorkspaceExecutionLockAcquireError::TimedOut(output)) => {
+                        let result = ToolResult { output, is_error: true };
+                        if let Some(snapshot) = manager.finish_without_notification(&task_id, &result) {
+                            crate::async_tasks::emit_task_updated(
+                                &app_handle, &assistant_message_id, &tool_call_id, &snapshot,
+                            );
+                            let _ = store.update_background_tool_display(
+                                &assistant_message_id, &tool_call_id, &result.output,
+                                crate::commands::ToolCallOutcome::Error,
+                            );
+                            manager.enqueue_completion_notification(&snapshot);
+                        }
+                        run_guard.complete();
+                        return;
+                    }
                     Err(_) => {
                         if let Some(snapshot) =
                             manager.mark_cancelled_without_notification(&task_id)
@@ -16168,6 +16214,15 @@ impl AgentInstance {
                         });
                     }
                 };
+            if matches!(tc.name.as_str(), "bash" | "python")
+                && args.get("service").and_then(serde_json::Value::as_bool) == Some(true)
+                && !async_mode.is_background()
+            {
+                return ExecutedToolResult::from_tool_result(ToolResult {
+                    output: "service=true requires async='async' or 'notify'.".into(),
+                    is_error: true,
+                });
+            }
             if async_mode.is_background() {
                 return self
                     .start_async_tool(
@@ -16203,7 +16258,7 @@ impl AgentInstance {
                     app_handle,
                 ).await {
                     Ok(guard) => Some(guard),
-                    Err(_) => return Self::interrupted_tool_result(),
+                    Err(error) => return Self::workspace_lock_failure(error),
                 }
             } else { None }
         } else { None };
@@ -22732,6 +22787,42 @@ mod tests {
     }
 
     #[test]
+    fn background_services_skip_only_the_service_lease_and_checkpoint() {
+        let root = tempdir().unwrap();
+        let agent = test_agent_instance(root.path().to_string_lossy().to_string());
+        for tool in ["bash", "python"] {
+            for mode in ["async", "notify"] {
+                let mut args = json!({
+                    "async": mode, "service": true, "workdir": ".", "readonly": false,
+                    "command": "python -B Tools/GraffitiReview/server.py --direct",
+                    "code": "server.serve_forever()"
+                });
+                assert!(agent.tool_call_runs_in_background(tool, &args));
+                assert!(agent.workspace_execution_request_for_tool(tool, &args).is_none());
+                assert!(agent.background_workspace_execution_request_for_tool(tool, &args, "group").is_none());
+                assert!(!agent.should_track_session_undo(tool, &args));
+                assert!(!AgentInstance::is_readonly_tool_call(tool, &args));
+
+                args["service"] = json!(false);
+                assert!(agent.should_track_session_undo(tool, &args));
+                assert!(matches!(
+                    agent.background_workspace_execution_request_for_tool(tool, &args, "group"),
+                    Some(WorkspaceExecutionLockRequest::ParallelOpaque(_))
+                ));
+                args["service"] = json!(true);
+                args["async"] = json!("sync");
+                assert!(agent.should_track_session_undo(tool, &args));
+                assert!(agent.workspace_execution_request_for_tool(tool, &args).is_some());
+            }
+        }
+        let error = AgentInstance::workspace_lock_failure(
+            super::WorkspaceExecutionLockAcquireError::TimedOut("busy".to_string()),
+        );
+        assert!(error.is_error);
+        assert_eq!(error.output, "busy");
+    }
+
+    #[test]
     fn script_capable_subagents_use_conservative_workspace_scheduling() {
         let agent_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../agent");
         let mut agent = test_agent_instance(String::new());
@@ -24613,6 +24704,7 @@ PrefabInstance:
             KnowledgeAccessMode::Full,
         );
         let on = instance.build_api_tools(&["bash".to_string()]).await;
+        assert_eq!(on[0]["function"]["parameters"]["properties"]["service"]["type"], "boolean");
         assert_eq!(
             on[0]["function"]["parameters"]["properties"]["async"]["enum"],
             serde_json::json!(["sync", "async", "notify"])

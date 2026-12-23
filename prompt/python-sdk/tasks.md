@@ -2,6 +2,8 @@
 
 The `python` tool accepts `async="sync"` (wait for the result), `async="async"` (return a task id), or `async="notify"` (also deliver completion automatically). Background execution has no timeout; startup failures return directly. Python code supports top-level `await` in every mode. The task APIs below use the pre-injected `locus` module.
 
+For a persistent server, daemon or watcher, use `service=true` with `async="async"` or `async="notify"` on the Bash or Python tool. Services stay cancellable and skip the workspace lock and Undo snapshots. Keep runtime output in ignored or external paths. Set `readonly` according to actual effects. Use ordinary tracked tasks for builds, generators and source changes, which hold the workspace lock until completion.
+
 These SDK methods are built in and require no tool discovery or loading. Task
 queries and controls use the current Python session automatically; they never
 list another session's tasks.
