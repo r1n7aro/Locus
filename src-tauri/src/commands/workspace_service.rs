@@ -236,6 +236,7 @@ pub struct WorkspaceRuntimeDescriptor {
 pub struct WorkspaceCheckoutDescriptor {
     pub checkout_id: String,
     pub project_id: String,
+    pub session_scope_id: Option<String>,
     pub root: String,
     pub normalized_root: String,
     pub last_opened_at: i64,
@@ -459,6 +460,7 @@ pub fn list_project_contexts(
     for checkout in persisted {
         let identity = resolve_checkout_identity(&checkout);
         let available = identity.is_some();
+        let session_scope_id = identity.as_ref().map(|identity| identity.session_scope_id());
         let managed_worktree = identity.is_some_and(|identity| identity.managed_worktree);
         let runtime = CheckoutId::new(checkout.checkout_id.clone())
             .ok()
@@ -469,6 +471,7 @@ pub fn list_project_contexts(
             .entry(checkout.project_id.clone())
             .or_default()
             .push(WorkspaceCheckoutDescriptor {
+                session_scope_id,
                 knowledge_enabled: crate::workspace::knowledge_enabled(&checkout.root_path),
                 checkout_id: checkout.checkout_id,
                 project_id: checkout.project_id.clone(),
@@ -1205,6 +1208,7 @@ mod tests {
         std::fs::create_dir_all(unity_root.join("ProjectSettings"))
             .expect("ProjectSettings directory");
         let checkouts = vec![WorkspaceCheckoutDescriptor {
+            session_scope_id: None,
             checkout_id: "checkout-unity".to_string(),
             knowledge_enabled: true,
             project_id: "project-unity".to_string(),
