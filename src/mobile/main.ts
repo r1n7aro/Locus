@@ -38,8 +38,9 @@ const app = createApp(MobileApp, { bridge });
 app.use(createPinia());
 app.mount("#app");
 
-window.addEventListener("pagehide", () => {
+window.addEventListener("pagehide", (event) => {
+  if (event.persisted) return;
   app.unmount();
   void stopDispatch();
   bridge.dispose();
-}, { once: true });
+});

@@ -35,6 +35,15 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.locus.remote"
+        // The standalone package can coexist with the desktop-served version.
+        if (file("../../../../dist/remote/mobile.html").isFile) {
+            applicationIdSuffix = ".standalone"
+            manifestPlaceholders["appLabel"] = "Locus Remote Plus"
+            manifestPlaceholders["launcherLabel"] = "Locus Remote Plus"
+        } else {
+            manifestPlaceholders["appLabel"] = "@string/app_name"
+            manifestPlaceholders["launcherLabel"] = "@string/main_activity_title"
+        }
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

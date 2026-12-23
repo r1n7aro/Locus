@@ -22,6 +22,7 @@ import type { ManagedWorktree } from "../services/worktrees";
 
 const props = defineProps<{
   models: ModelOption[];
+  catalogMessage?: string;
   agents?: AgentInfo[];
   selectedAgentId?: string;
   agentLocked?: boolean;
@@ -45,6 +46,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  open: [];
   selectAgent: [id: string];
   selectModel: [id: string];
   selectEffort: [level: EffortLevel];
@@ -93,6 +95,7 @@ function positionDropdown() {
 
 watch(open, (isOpen, _previous, onCleanup) => {
   if (!isOpen) return;
+  emit("open");
   void getClaudeConnection().catch(error => console.warn("get_claude_connection failed:", error));
   const ownerDocument = selectorRef.value?.ownerDocument;
   const ownerWindow = ownerDocument?.defaultView;
@@ -337,9 +340,9 @@ function onClickOutside(event: MouseEvent) {
           </div>
 
           <div class="model-effort-model-panel">
-            <template v-if="groupedModels.length === 0">
-              <div class="model-effort-empty">{{ t("model.noProvider") }}</div>
-            </template>
+            <div v-if="catalogMessage || !groupedModels.length" class="model-effort-empty" role="status">
+              {{ catalogMessage || t("model.noProvider") }}
+            </div>
             <template v-for="(group, groupIndex) in groupedModels" :key="group.key">
               <div v-if="groupIndex > 0" class="model-effort-divider"></div>
               <div class="model-effort-section-header">

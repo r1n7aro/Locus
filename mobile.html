@@ -7,7 +7,17 @@
     <title>Locus Remote</title>
   </head>
   <body>
-    <div id="app"></div>
+    <!-- Keep navigation usable even if the WebView times out fetching boot.js. -->
+    <div id="app">
+      <main id="mobile-boot" style="max-width:420px;margin:0 auto;padding:max(48px,env(safe-area-inset-top)) 24px 24px;font:15px/1.6 system-ui,sans-serif;color:var(--text-color,CanvasText)">
+        <strong style="font-size:18px">Locus Remote</strong>
+        <p role="status" style="margin:8px 0 20px">正在从电脑加载页面… / Loading from desktop…</p>
+        <nav style="display:flex;gap:20px;flex-wrap:wrap">
+          <a href="/m/" style="color:inherit">重试 / Retry</a>
+          <a href="/__locus_remote/leave" style="color:inherit">返回设备列表 / Back</a>
+        </nav>
+      </main>
+    </div>
     <script type="module" src="/src/mobile/boot.ts"></script>
   </body>
 </html>

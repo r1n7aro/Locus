@@ -31,6 +31,7 @@ export function appendMaterializationEpoch(params: URLSearchParams, epoch: numbe
 
 export interface WorkspaceRuntimeDescriptor {
   knowledgeEnabled?: boolean;
+  sessionScopeId?: string;
   projectId: string;
   checkoutId: string;
   root: string;
@@ -101,6 +102,8 @@ export interface WorkspaceServiceStateSnapshot {
 
 export interface WorkspaceCheckoutDescriptor {
   knowledgeEnabled?: boolean;
+  /** Repository shared by sibling worktrees within the durable project catalog. */
+  sessionScopeId?: string | null;
   checkoutId: string;
   projectId: string;
   root: string;

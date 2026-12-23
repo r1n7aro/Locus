@@ -1226,10 +1226,10 @@ export function useEmbeddedChatSession(options: UseEmbeddedChatSessionOptions) {
     }
   }
 
-  async function hydrateExistingSession(state: EmbeddedChatState, sessionId: string) {
+  async function hydrateExistingSession(state: EmbeddedChatState, sessionId: string, refresh = false) {
     const normalizedSessionId = sessionId.trim();
     if (!normalizedSessionId) return;
-    if (state.sessionId === normalizedSessionId && state.hydrated) {
+    if (!refresh && state.sessionId === normalizedSessionId && state.hydrated) {
       // The transcript is shared across pane reparenting, while stream events
       // may have arrived during the short interval with no mounted reducer.
       replayBufferedSessionEvents(normalizedSessionId);
@@ -1242,8 +1242,12 @@ export function useEmbeddedChatSession(options: UseEmbeddedChatSessionOptions) {
       sessionStates.delete(state.sessionId);
     }
     state = bindSharedEmbeddedChatSession(state, normalizedSessionId);
-    state.loading = true;
-    setEmbeddedError(state, null);
+    const background = refresh && state.hydrated;
+    const previousRun = state.currentRunId;
+    if (!background) {
+      state.loading = true;
+      setEmbeddedError(state, null);
+    }
     const streamLoad = beginStreamLoadHandoff(state);
     let appliedCut: { streamRevision: number | null } | null = null;
     sessionStates.set(normalizedSessionId, state);
@@ -1261,7 +1265,7 @@ export function useEmbeddedChatSession(options: UseEmbeddedChatSessionOptions) {
       // the critical path to displaying a session. The saved transcript is shown
       // first; remote (SSH) history is reconciled in the background below.
       const messageLimit = useDisplaySettings().state.sessionMessagePageSize;
-      const preload = takeSessionViewPreload(normalizedSessionId, messageLimit);
+      const preload = refresh ? null : takeSessionViewPreload(normalizedSessionId, messageLimit);
       const snapshotRequest = preload
         ? preload.snapshot.then((view) => view ?? sessionService.loadSessionView(normalizedSessionId, messageLimit, false))
         : sessionService.loadSessionView(normalizedSessionId, messageLimit, false);
@@ -1291,10 +1295,12 @@ export function useEmbeddedChatSession(options: UseEmbeddedChatSessionOptions) {
         sessionHydrationEpochs.get(state.key) !== epoch
         || state.sessionId !== normalizedSessionId
       ) return;
+      // Don't replace a locally launched turn with a pre-launch snapshot.
+      if (refresh && (state.pendingRun || state.currentRunId !== previousRun)) return;
       applyLoadedSessionSnapshot(state, snapshot);
       appliedCut = { streamRevision: snapshot.streamRevision ?? null };
       hydrated = true;
-      void synchronizeRemoteHistoryInBackground(state, normalizedSessionId, epoch);
+      if (!background) void synchronizeRemoteHistoryInBackground(state, normalizedSessionId, epoch);
       const completedRun = state.latestCompletedRunId;
       const applyHydrationMetadata = ([usage, sessionTodos, undoEntries, resumeAvailable, planState]: SessionMetadataBundle) => {
         if (sessionHydrationEpochs.get(state.key) !== epoch || state.sessionId !== normalizedSessionId
@@ -2710,6 +2716,12 @@ export function useEmbeddedChatSession(options: UseEmbeddedChatSessionOptions) {
 
   return {
     inputText,
+    // The phone can miss events during sleep, even on a still-open link.
+    // Reuse the snapshot/event handoff without replacing the composer.
+    async refreshSession() {
+      const state = activeState.value;
+      if (state.sessionId && !state.pendingRun) await hydrateExistingSession(state, state.sessionId, true);
+    },
     restoredComposerDraft,
     clearRestoredComposerDraft,
     messages,

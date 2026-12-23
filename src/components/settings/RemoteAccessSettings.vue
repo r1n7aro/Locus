@@ -33,6 +33,7 @@ const saving = ref(false);
 const confirmingEnable = ref(false);
 const error = ref("");
 const pairingOpen = ref(false);
+const networkSection = ref<HTMLElement | null>(null);
 const portDraft = ref("");
 const idleDaysDraft = ref("");
 const hostnameDraft = ref("");
@@ -56,7 +57,7 @@ const appPackage = computed(() => state.value?.appPackage ?? null);
 const status = computed<{ text: string; tone: Tone }>(() => {
   if (!state.value || !enabled.value) return { text: t("remoteAccess.status.off"), tone: "idle" };
   if (state.value.lastError) return { text: t("remoteAccess.status.failed"), tone: "error" };
-  if (!state.value.running) return { text: t("remoteAccess.status.noListener"), tone: "error" };
+  if (!state.value.running || !canPair.value) return { text: t("remoteAccess.status.noListener"), tone: "error" };
   return onlineCount.value > 0
     ? { text: t("remoteAccess.status.onWithDevices", String(onlineCount.value)), tone: "ok" }
     : { text: t("remoteAccess.status.on"), tone: "ok" };
@@ -296,7 +297,14 @@ onBeforeUnmount(() => {
           <span class="ra-desc" :class="{ 'is-warn': enabled && !canPair }">{{ pairHint }}</span>
         </div>
         <div class="ra-controls">
-          <BaseButton variant="primary" :disabled="!canPair" @click="pairingOpen = true">
+          <BaseButton
+            v-if="enabled && !canPair"
+            variant="primary"
+            @click="networkSection?.scrollIntoView({ block: 'start' })"
+          >
+            {{ t("remoteAccess.pair.chooseNetwork") }}
+          </BaseButton>
+          <BaseButton v-else variant="primary" :disabled="!canPair" @click="pairingOpen = true">
             {{ t("remoteAccess.pair.button") }}
           </BaseButton>
         </div>
@@ -380,7 +388,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Network -->
-    <div class="settings-section ra-section">
+    <div ref="networkSection" class="settings-section ra-section">
       <div class="section-label">{{ t("remoteAccess.network.title") }}</div>
       <p class="section-desc">{{ t("remoteAccess.network.description") }}</p>
 

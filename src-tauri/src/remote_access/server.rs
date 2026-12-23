@@ -318,7 +318,7 @@ async fn handle(
             Err(response) => response,
         },
         (&Method::GET, _) if path.starts_with(protocol::BLOB_PREFIX) => match authenticate(&shared, &request, context) {
-            Ok(_) => serve_blob(&shared, &path[protocol::BLOB_PREFIX.len()..]),
+            Ok(_) => serve_blob(&shared, &path[protocol::BLOB_PREFIX.len()..], request.uri().query()).await,
             Err(response) => response,
         },
         _ => error_response(StatusCode::NOT_FOUND, "not_found", "Not found"),
@@ -327,12 +327,34 @@ async fn handle(
 
 /// One binary preview (see `blobs`). Ids are random UUIDs handed out in
 /// command results; the device token is still required.
-fn serve_blob(shared: &Shared, id: &str) -> Response<Body> {
+async fn serve_blob(shared: &Shared, id: &str, query: Option<&str>) -> Response<Body> {
     if !blobs::is_blob_id(id) {
         return error_response(StatusCode::NOT_FOUND, "not_found", "Not found");
     }
-    let cache = tauri::Manager::try_state::<Arc<crate::binary_cache::BinaryCache>>(shared.app.as_ref());
-    let Some((bytes, mime)) = cache.and_then(|cache| cache.get(id)) else {
+    let Some(cache) = tauri::Manager::try_state::<Arc<crate::binary_cache::BinaryCache>>(shared.app.as_ref()) else {
+        return error_response(StatusCode::NOT_FOUND, "not_found", "No preview cache");
+    };
+    let result = match query {
+        None => cache.get(id),
+        Some("poster") => {
+            // Bound peak decoder memory, including when a transcript embeds many images.
+            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+            let Ok(permit) = SLOTS.acquire().await else {
+                return error_response(StatusCode::SERVICE_UNAVAILABLE, "busy", "Preview busy");
+            };
+            let cache = Arc::clone(cache.inner());
+            let id = id.to_string();
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let (bytes, mime) = cache.get(&id)?;
+                blobs::poster(&bytes, &mime).map(|jpeg| (jpeg, "image/jpeg".to_owned()))
+            }).await.ok().flatten()
+        }
+        Some(query) => query.strip_prefix("part=")
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(|index| blobs::part(&cache, id, index)),
+    };
+    let Some((bytes, mime)) = result else {
         return error_response(StatusCode::NOT_FOUND, "not_found", "Preview expired");
     };
     base_response(StatusCode::OK)

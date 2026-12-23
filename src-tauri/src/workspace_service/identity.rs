@@ -107,6 +107,38 @@ pub struct ResolvedWorkspaceIdentity {
     pub managed_worktree: bool,
 }
 
+fn is_generated_unity_id(project_id: &str) -> bool {
+    project_id.strip_prefix("unity-").is_some_and(|suffix| {
+        suffix.len() == ID_HEX_LEN && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+/// Project IDs are durable catalog keys. Unity templates can give unrelated
+/// repositories the same generated ID, including in an existing Locus config.
+/// Keep that key intact and share sessions only between actual Git worktrees.
+fn session_scope_id(
+    project_id: &str,
+    checkout_id: &str,
+    git_common_dir: Option<&Path>,
+) -> String {
+    if !is_generated_unity_id(project_id) {
+        return project_id.to_owned();
+    }
+    git_common_dir
+        .map(|dir| stable_id("git", &normalized_path_key(dir)))
+        .unwrap_or_else(|| checkout_id.to_owned())
+}
+
+impl ResolvedWorkspaceIdentity {
+    pub(crate) fn session_scope_id(&self) -> String {
+        session_scope_id(
+            self.project_id.as_str(),
+            self.checkout_id.as_str(),
+            self.git_common_dir.as_deref(),
+        )
+    }
+}
+
 #[derive(Debug)]
 pub enum WorkspaceIdentityError {
     EmptyPath,
@@ -503,8 +535,31 @@ mod tests {
         let right = ProjectIdResolver::resolve(right.path()).unwrap();
         assert_eq!(left.project_id, right.project_id);
         assert_ne!(left.checkout_id, right.checkout_id);
+        assert_ne!(left.session_scope_id(), right.session_scope_id());
         assert_eq!(left.project_id_source, ProjectIdSource::UnityProjectGuid);
         assert!(left.project_id.as_str().starts_with("unity-"));
+    }
+
+    #[test]
+    fn copied_unity_config_shares_sessions_only_with_linked_worktrees() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main");
+        let copy = root.path().join("other");
+        let linked = root.path().join("linked");
+        std::fs::create_dir_all(main.join(".git/worktrees/linked")).unwrap();
+        std::fs::create_dir_all(copy.join(".git")).unwrap();
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(main.join(".git/worktrees/linked/commondir"), "../..").unwrap();
+        std::fs::write(linked.join(".git"), "gitdir: ../main/.git/worktrees/linked").unwrap();
+        for dir in [&main, &copy, &linked] {
+            write_workspace_config(dir, r#"{"workspace_id":"unity-1234567890abcdef12345678"}"#);
+        }
+        let main = ProjectIdResolver::resolve(main).unwrap();
+        let copy = ProjectIdResolver::resolve(copy).unwrap();
+        let linked = ProjectIdResolver::resolve(linked).unwrap();
+        assert_eq!(main.project_id, copy.project_id);
+        assert_ne!(main.session_scope_id(), copy.session_scope_id());
+        assert_eq!(main.session_scope_id(), linked.session_scope_id());
     }
 
     #[test]

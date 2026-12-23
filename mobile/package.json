@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:standalone": "bun run build && cd .. && bunx vite build --mode remote",
+    "android:standalone": "tauri android build --apk --target aarch64 --config src-tauri/tauri.standalone.conf.json",
     "tauri": "tauri"
   },
   "dependencies": {

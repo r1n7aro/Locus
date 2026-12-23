@@ -108,9 +108,11 @@ onBeforeUnmount(() => {
             <ol class="ra-steps">
               <li>{{ t("remoteAccess.pairing.step1") }}</li>
               <li>{{ t("remoteAccess.pairing.step2") }}</li>
-              <li>{{ t("remoteAccess.pairing.step3") }}</li>
+              <li v-if="state.settings.requireConfirmation">{{ t("remoteAccess.pairing.step3") }}</li>
             </ol>
-            <p v-if="view.appDownload" class="ra-no-app">{{ t("remoteAccess.pairing.noApp") }}</p>
+            <p class="ra-no-app">
+              {{ view.appDownload ? t("remoteAccess.pairing.noApp") : t("remoteAccess.pairing.getApp") }}
+            </p>
             <div class="ra-countdown" :class="{ 'is-urgent': remainingSeconds <= 20 }">
               {{ t("remoteAccess.pairing.expiresIn", String(remainingSeconds)) }}
             </div>

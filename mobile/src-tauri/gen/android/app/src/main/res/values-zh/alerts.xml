@@ -1,0 +1,13 @@
+<resources>
+    <string name="alert_title">任务通知</string>
+    <string name="alert_switch">后台任务通知</string>
+    <string name="alert_system">系统设置</string>
+    <string name="alert_hint">开启后，连接电脑期间会显示一条静默的连接通知。应用在后台时，任务完成、中止或出错会发送提醒。断开连接或关闭此开关后停止监听。</string>
+    <string name="alert_blocked">系统通知已关闭。请在系统设置中允许通知，再返回确认开关已打开。</string>
+    <string name="alert_unavailable">系统限制了后台连接。请检查应用的后台运行权限。</string>
+    <string name="link_channel">Locus 电脑连接</string>
+    <string name="link_status">正在监听任务状态，点按返回应用</string>
+    <string name="task_done">任务已完成</string>
+    <string name="task_cancelled">任务已中止</string>
+    <string name="task_error">任务出错</string>
+</resources>

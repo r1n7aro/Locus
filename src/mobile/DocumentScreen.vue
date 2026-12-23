@@ -38,6 +38,7 @@ import {
   type ReferenceTarget,
 } from "./references";
 import { baseName, type DocumentSource } from "./routes";
+import MediaPreview from "./MediaPreview.vue";
 
 // Read-only viewer for workspace files and knowledge documents: Markdown is
 // rendered (links and references open in place), CSV shown as a table, code
@@ -231,11 +232,11 @@ async function load(options: { silent?: boolean } = {}) {
   try {
     let next: View;
     if (props.source.kind === "file") {
-      const file = await workspaceFilePreview(props.source.path, props.source.workspaceRef);
+      const file = await workspaceFilePreview(props.source.path, props.source.workspaceRef, { preferMedia: true });
       if (run !== loadRun) return;
       preview.value = file;
       revision.value = file.revision;
-      truncatedLines.value = file.truncated ? file.totalLines ?? 0 : null;
+      truncatedLines.value = file.truncated && file.kind === "text" ? file.totalLines ?? 0 : null;
       next = fileView(file);
     } else {
       const result = await knowledgeRead(
@@ -759,17 +760,19 @@ onBeforeUnmount(() => {
               </table>
               <p v-if="view.truncatedRows" class="m-doc-note">{{ t("mobile.document.rowsLimited", String(CSV_ROW_LIMIT)) }}</p>
             </div>
-            <button
-              v-else-if="view.kind === 'image'"
-              class="m-doc-image-button"
-              type="button"
-              :aria-label="t('mobile.image.open')"
-              @click="emit('openImage', view.src, title)"
-            >
-              <img class="m-doc-image" :src="view.src" :alt="title">
-            </button>
-            <video v-else-if="view.kind === 'media' && view.element === 'video'" class="m-doc-image" :src="view.src" controls />
-            <audio v-else-if="view.kind === 'media'" :src="view.src" controls />
+            <MediaPreview
+              v-else-if="view.kind === 'image' || view.kind === 'media'"
+              :src="view.src"
+              :title="title"
+              :kind="view.kind === 'image' ? 'image' : view.element"
+              :size="preview?.size"
+              :mime="preview?.mimeType"
+              @open="emit('openImage', $event, title)"
+              @reload="load()"
+            />
+            <div v-else-if="preview?.truncated && /^(image|video|audio)\//.test(preview.mimeType)" class="m-placeholder">
+              {{ t("mobile.media.tooLarge") }}
+            </div>
             <div v-else class="m-placeholder">{{ t("mobile.document.unsupported") }}</div>
           </template>
         </div>

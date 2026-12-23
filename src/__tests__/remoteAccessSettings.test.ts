@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   getState: vi.fn(),
   save: vi.fn(),
+  startPairing: vi.fn(),
 }));
 
 vi.mock("../i18n", () => ({ t: (key: string) => key }));
@@ -19,11 +20,10 @@ vi.mock("../services/remoteAccess", async (importOriginal) => {
     ...actual,
     getRemoteAccessState: mocks.getState,
     saveRemoteAccessSettings: mocks.save,
+    startRemotePairing: mocks.startPairing,
+    cancelRemotePairing: async () => {},
   };
 });
-vi.mock("../components/settings/RemotePairingDialog.vue", () => ({
-  default: { name: "RemotePairingDialog", render: () => h("div") },
-}));
 
 import RemoteAccessSettings from "../components/settings/RemoteAccessSettings.vue";
 import type { RemoteAccessSettingsInput, RemoteAccessState } from "../services/remoteAccess";
@@ -129,5 +129,39 @@ describe("RemoteAccessSettings", () => {
 
     expect(mocks.confirm).not.toHaveBeenCalled();
     expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
+  });
+
+  it("directs a loopback-only desktop to network selection before pairing", async () => {
+    const state = remoteState(true);
+    state.listeners.push({ kind: "loopback", address: "127.0.0.1:47831", url: "http://127.0.0.1:47831", secure: false });
+    mocks.getState.mockResolvedValue(state);
+    await mount();
+
+    expect(host.textContent).toContain("remoteAccess.status.noListener");
+    const network = [...host.querySelectorAll<HTMLElement>(".ra-section")]
+      .find(section => section.textContent?.includes("remoteAccess.network.title"))!;
+    network.scrollIntoView = vi.fn();
+    const action = host.querySelector<HTMLButtonElement>(".base-button.primary")!;
+    expect(action.textContent).toContain("remoteAccess.pair.chooseNetwork");
+    action.click();
+    expect(network.scrollIntoView).toHaveBeenCalledOnce();
+    expect(mocks.startPairing).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("shows the right installation instructions when local download is %s", async (appDownload) => {
+    const state = remoteState(true);
+    state.listeners.push({ kind: "lan", address: "192.168.1.2:47831", url: "https://192.168.1.2:47831", secure: true });
+    state.pairing = { sessionId: "pair", expiresAtMs: Date.now() + 120_000, attemptsLeft: 5, awaitingConfirmation: false };
+    mocks.getState.mockResolvedValue(state);
+    mocks.startPairing.mockResolvedValue({ ...state.pairing, appDownload, code: "123456", qrSvg: "", addresses: [] });
+    await mount();
+
+    const action = host.querySelector<HTMLButtonElement>(".base-button.primary")!;
+    expect(action.textContent).toContain("remoteAccess.pair.button");
+    action.click();
+    await flush();
+    expect(host.querySelector(".ra-no-app")?.textContent?.trim()).toBe(
+      appDownload ? "remoteAccess.pairing.noApp" : "remoteAccess.pairing.getApp",
+    );
   });
 });

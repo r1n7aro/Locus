@@ -287,6 +287,12 @@ body {
   text-overflow: ellipsis;
 }
 
+.m-project-name.m-project-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
 .m-project-empty,
 .m-project-error,
 .m-project-hint {
@@ -524,6 +530,15 @@ body {
   max-width: 100%;
   margin-right: 0;
   margin-left: auto;
+}
+
+/* The selector is teleported to the mobile document body. */
+.model-effort-dropdown .model-effort-section-header .model-effort-section-label {
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text-color);
+  opacity: 1;
 }
 
 /* Finger-sized status buttons. Their hover labels would stay up after a tap
@@ -879,6 +894,23 @@ body {
   padding: 0;
   border: 0;
   background: transparent;
+}
+
+.markdown-body [data-gif-poster] {
+  position: relative;
+}
+
+.markdown-body [data-gif-poster]::after {
+  content: "▶  GIF";
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 70%);
+  color: white;
+  font-size: 12px;
+  pointer-events: none;
 }
 
 .m-toast {

@@ -1,4 +1,6 @@
 import { shallowRef } from "vue";
+import { t } from "../i18n";
+import { isManagedWorktreeCheckout } from "../services/project";
 import { ipcInvoke } from "../services/ipc";
 import type {
   ProjectContextDescriptor,
@@ -8,7 +10,9 @@ import type {
 import type { ModelDefaults, SessionSummary } from "../types";
 
 export interface ProjectEntry {
-  projectId: string;
+  /** Several independent repositories can share one durable project catalog. */
+  key: string;
+  context: ProjectContextDescriptor;
   name: string;
   /** Workspace of the project's entry checkout when it is open on the
    * desktop; new sessions need a live workspace. */
@@ -35,19 +39,14 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-function isManaged(checkout: WorkspaceCheckoutDescriptor): boolean {
-  return checkout.managedWorktree ?? checkout.runtime?.managedWorktree ?? false;
-}
-
 /** Same rule as the desktop picker: projects are entered through their
  * source checkout; managed worktrees only stand in when nothing else exists. */
-function entryCheckout(project: ProjectContextDescriptor): WorkspaceCheckoutDescriptor | null {
-  const sources = project.checkouts.filter((checkout) => !isManaged(checkout));
+function entryCheckout(group: WorkspaceCheckoutDescriptor[]): WorkspaceCheckoutDescriptor {
+  const sources = group.filter((checkout) => !isManagedWorktreeCheckout(checkout));
   return sources.find((checkout) => checkout.available !== false && checkout.runtime)
     ?? sources.find((checkout) => checkout.available !== false)
     ?? sources[0]
-    ?? project.checkouts[0]
-    ?? null;
+    ?? group[0]!;
 }
 
 export function checkoutWorkspaceRef(checkout: WorkspaceCheckoutDescriptor): WorkspaceRef {
@@ -61,18 +60,14 @@ export function checkoutWorkspaceRef(checkout: WorkspaceCheckoutDescriptor): Wor
 /** The workspace whose events carry this session: its execution target or
  * default checkout, pinned to that checkout's live runtime when there is one. */
 export function sessionWorkspaceRef(project: ProjectEntry, session: SessionSummary): WorkspaceRef | null {
-  const checkoutId = session.executionTarget?.checkoutId
-    ?? session.defaultCheckoutId
-    ?? project.workspaceRef?.checkoutId
-    ?? null;
-  if (!checkoutId) return null;
+  const target = session.executionTarget?.checkoutId;
+  // Old sessions can retain an execution target from an unrelated repository.
+  // Prefer a live target only inside the owning repository.
+  const checkoutId = target && project.checkouts.some((checkout) => checkout.checkoutId === target)
+    ? target
+    : session.defaultCheckoutId ?? target ?? project.workspaceRef?.checkoutId;
   const checkout = project.checkouts.find((candidate) => candidate.checkoutId === checkoutId);
-  if (checkout) return checkoutWorkspaceRef(checkout);
-  return {
-    checkoutId,
-    expectedGeneration: null,
-    expectedMaterializationEpoch: session.defaultMaterializationEpoch ?? null,
-  };
+  return checkout ? checkoutWorkspaceRef(checkout) : null;
 }
 
 /** Top-level conversations only; sub-agent sessions open from their parent. */
@@ -107,13 +102,16 @@ const knownSessions = new Map<string, { session: SessionSummary; project: Projec
 /** Bumped whenever a project's sessions were listed again. */
 export const listedSessionsRevision = shallowRef(0);
 
-function rememberSessions(entry: ProjectEntry): ProjectEntry {
-  for (const [id, known] of knownSessions) {
-    if (known.project.projectId === entry.projectId) knownSessions.delete(id);
+/** Publish the same snapshot as the home screen, including all sibling repositories. */
+export function indexProjects(entries: ProjectEntry[]) {
+  knownSessions.clear();
+  const next = new Map<string, WorkspaceCheckoutDescriptor>();
+  for (const project of entries) {
+    for (const checkout of project.checkouts) next.set(checkout.checkoutId, checkout);
+    for (const session of project.sessions) knownSessions.set(session.id, { session, project });
   }
-  for (const session of entry.sessions) knownSessions.set(session.id, { session, project: entry });
+  checkouts.value = next;
   listedSessionsRevision.value += 1;
-  return entry;
 }
 
 export function findListedSession(sessionId: string): {
@@ -127,37 +125,78 @@ export function findListedSession(sessionId: string): {
     : null;
 }
 
-export async function loadProjects(): Promise<ProjectEntry[]> {
-  const contexts = await listProjectContexts();
-  const next = new Map(checkouts.value);
-  for (const project of contexts) {
-    for (const checkout of project.checkouts) next.set(checkout.checkoutId, checkout);
+function sessionScope(checkout: WorkspaceCheckoutDescriptor): string {
+  // Older hosts and unavailable checkouts may lack a repository identity.
+  // Fail closed for generated Unity IDs, which are shared by project copies.
+  return checkout.sessionScopeId ?? checkout.runtime?.sessionScopeId
+    ?? (/^unity-[a-f0-9]{24}$/i.test(checkout.projectId) ? checkout.checkoutId : checkout.projectId);
+}
+
+/** Fetch a catalog once, then route each conversation by its durable owner.
+ * This also covers checkouts that have no live runtime on the desktop. */
+export async function reloadProject(context: ProjectContextDescriptor): Promise<ProjectEntry[]> {
+  const groups = new Map<string, WorkspaceCheckoutDescriptor[]>();
+  for (const checkout of context.checkouts) {
+    const scope = sessionScope(checkout);
+    const group = groups.get(scope) ?? [];
+    group.push(checkout);
+    groups.set(scope, group);
   }
-  checkouts.value = next;
-  const entries = await Promise.all(contexts.map(async (project): Promise<ProjectEntry> => {
-    const entry = entryCheckout(project);
-    const base: ProjectEntry = {
-      projectId: project.projectId,
-      name: entry ? baseName(entry.root) : project.projectId,
-      workspaceRef: entry?.runtime ? checkoutWorkspaceRef(entry) : null,
-      checkouts: project.checkouts,
+
+  const byCheckout = new Map<string, ProjectEntry>();
+  const entries: ProjectEntry[] = [];
+  for (const [scope, group] of groups) {
+    const source = entryCheckout(group);
+    const entry: ProjectEntry = {
+      key: JSON.stringify([context.projectId, scope]),
+      context,
+      name: baseName(source.root),
+      workspaceRef: source.runtime ? checkoutWorkspaceRef(source) : null,
+      checkouts: group,
       sessions: [],
       error: null,
     };
-    try {
-      return rememberSessions({ ...base, sessions: visibleSessions(await listProjectSessions(project.projectId)) });
-    } catch (error) {
-      return { ...base, error: error instanceof Error ? error.message : String(error) };
+    entries.push(entry);
+    for (const checkout of group) byCheckout.set(checkout.checkoutId, entry);
+  }
+  const names = entries.map((entry) => entry.name);
+  for (const entry of entries) {
+    if (names.indexOf(entry.name) !== names.lastIndexOf(entry.name)) {
+      entry.name = entryCheckout(entry.checkouts).root;
     }
-  }));
-  // Projects with recent activity first.
-  return entries.sort((a, b) => (b.sessions[0]?.updatedAt ?? 0) - (a.sessions[0]?.updatedAt ?? 0));
+  }
+
+  let sessions: SessionSummary[];
+  try {
+    sessions = visibleSessions(await listProjectSessions(context.projectId));
+  } catch (error) {
+    for (const entry of entries) entry.error = error instanceof Error ? error.message : String(error);
+    return entries;
+  }
+  const unassigned: SessionSummary[] = [];
+  for (const session of sessions) {
+    if (session.projectId && session.projectId !== context.projectId) continue;
+    const owner = session.defaultCheckoutId ?? session.executionTarget?.checkoutId;
+    const entry = owner ? byCheckout.get(owner) : entries.length === 1 ? entries[0] : undefined;
+    // Never attach an ambiguous historical conversation to an arbitrary repository.
+    (entry?.sessions ?? unassigned).push(session);
+  }
+  if (unassigned.length) {
+    entries.push({
+      key: JSON.stringify([context.projectId, null]),
+      context,
+      name: t("mobile.home.unassigned"),
+      workspaceRef: null,
+      checkouts: [],
+      sessions: unassigned,
+      error: null,
+    });
+  }
+  return entries;
 }
 
-export async function reloadProject(entry: ProjectEntry): Promise<ProjectEntry> {
-  try {
-    return rememberSessions({ ...entry, sessions: visibleSessions(await listProjectSessions(entry.projectId)), error: null });
-  } catch (error) {
-    return { ...entry, error: error instanceof Error ? error.message : String(error) };
-  }
+export async function loadProjects(): Promise<ProjectEntry[]> {
+  const contexts = await listProjectContexts();
+  const entries = await Promise.all(contexts.map(reloadProject));
+  return entries.flat().sort((a, b) => (b.sessions[0]?.updatedAt ?? 0) - (a.sessions[0]?.updatedAt ?? 0));
 }

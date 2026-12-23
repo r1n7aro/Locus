@@ -202,6 +202,39 @@ describe("embedded chat session distribution", () => {
     }
   });
 
+  it("refreshes a cached streaming session after sleep without losing the phone draft", async () => {
+    const id = "remote-sleep";
+    const base = { id, title: id, sessionType: "chat", messages: [], pendingInputs: [] };
+    mocks.loadSession.mockResolvedValueOnce({
+      ...base, runtime: {
+        activeRun: { runId: "sleep-run", sessionId: id, status: "running" },
+        streamingText: "partial", activeToolCalls: [], pendingToolConfirms: [],
+      },
+    }).mockResolvedValueOnce({
+      ...base, messages: [{ id: "reply", role: "assistant", content: "complete" }],
+    });
+    let session!: ReturnType<typeof useEmbeddedChatSession>;
+    const app = createApp(defineComponent({
+      setup() {
+        session = useEmbeddedChatSession({
+          sessionKey: "phone-sleep", initialSessionId: id,
+          workspaceRef: { checkoutId: "phone", expectedGeneration: 1 },
+          selectedModelId: "model-a", buildRequest: text => ({ text }),
+        });
+        return () => h("div");
+      },
+    }));
+    app.mount(document.createElement("div"));
+    try {
+      await vi.waitFor(() => expect(session.streamingText.value).toBe("partial"));
+      session.inputText.value = "unsent";
+      await session.refreshSession();
+      expect(session.messages.value.map(message => message.id)).toEqual(["reply"]);
+      expect(session.isStreaming.value).toBe(false);
+      expect(session.inputText.value).toBe("unsent");
+    } finally { app.unmount(); }
+  });
+
   it("restores and isolates Claude phases in workbench sessions without opening thinking", async () => {
     mocks.loadSession.mockImplementation(async (id: string) => ({
       id, title: id, sessionType: "chat", parentSessionId: null, createdAt: 1, updatedAt: 1, messages: [],

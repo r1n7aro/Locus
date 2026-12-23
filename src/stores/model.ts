@@ -631,7 +631,7 @@ export const useModelStore = defineStore("model", () => {
     }
   }
 
-  async function loadCodexAvailableModels(forceRefresh = false) {
+  async function loadCodexAvailableModels(forceRefresh = false, { preserveOnError = false } = {}) {
     if (!authStore.codexAuthenticated) {
       codexRemoteModels.value = [];
       return;
@@ -639,8 +639,8 @@ export const useModelStore = defineStore("model", () => {
     try {
       codexRemoteModels.value = normalizeCodexModels(await modelService.getCodexAvailableModels(forceRefresh));
     } catch (e: unknown) {
-      // An explicit refresh reports failure without replacing the current catalog.
-      if (forceRefresh) throw e;
+      // A mobile resync can preserve the last good list without bypassing the desktop cache.
+      if (forceRefresh || preserveOnError) throw e;
       console.warn("[model] get_codex_available_models:", e);
       codexRemoteModels.value = [];
     }
